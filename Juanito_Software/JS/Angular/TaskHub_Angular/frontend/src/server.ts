@@ -12,7 +12,13 @@ const serverDistFolder = dirname(fileURLToPath(import.meta.url));
 const browserDistFolder = resolve(serverDistFolder, '../browser');
 
 const app = express();
-const angularApp = new AngularNodeAppEngine();
+const angularApp = new AngularNodeAppEngine({
+  // Lo anadio la migracion de Angular 22 para conservar el comportamiento de
+  // la 21, que confiaba en estas cabeceras por defecto. Solo tiene sentido
+  // detras de un proxy inverso que las fije; si se despliega sin proxy, hay
+  // que quitarlo. https://angular.dev/best-practices/security#configuring-trusted-proxy-headers
+  trustProxyHeaders: ['x-forwarded-host', 'x-forwarded-proto'],
+});
 
 /**
  * Example Express Rest API endpoints can be defined here.

@@ -1,4 +1,4 @@
-import { Component, inject, OnInit } from '@angular/core';
+import { Component, inject, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { NgFor, NgIf } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
@@ -41,6 +41,7 @@ import { ConfirmDialogComponent } from '../../shared/confirm-dialog.component';
       </mat-card>
     </div>
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: [`
     .dashboard-shell { display: grid; gap: 1rem; padding: 2rem; }
     .projects-card { padding: 1rem; }

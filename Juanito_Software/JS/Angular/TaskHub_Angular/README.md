@@ -116,7 +116,7 @@ Relaciones principales:
 
 ### Frontend
 
-- Angular 19
+- Angular 22 (TypeScript 6.0)
 - Angular Material
 - RxJS
 - TypeScript

@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
 import { NgFor, NgIf } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
@@ -66,6 +66,7 @@ const ROLE_LABELS: Record<ProjectMember['role'], string> = {
       <button mat-button type="button" (click)="dialogRef.close()">Cerrar</button>
     </div>
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: [`
     .dialog-content { display: flex; flex-direction: column; gap: 1rem; min-width: min(90vw, 440px); }
     .member-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }

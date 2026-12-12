@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 
 import { TaskService } from './task.service';
@@ -23,7 +23,7 @@ describe('TaskService', () => {
   beforeEach(() => {
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
-      providers: [TaskService, provideHttpClient(), provideHttpClientTesting()],
+      providers: [TaskService, provideHttpClient(withXhr()), provideHttpClientTesting()],
     });
     servicio = TestBed.inject(TaskService);
     control = TestBed.inject(HttpTestingController);

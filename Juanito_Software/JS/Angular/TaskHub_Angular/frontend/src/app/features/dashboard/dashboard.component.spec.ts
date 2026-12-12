@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Router, provideRouter } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
@@ -41,7 +41,7 @@ function montar() {
   TestBed.resetTestingModule();
   TestBed.configureTestingModule({
     imports: [DashboardComponent],
-    providers: [provideNoopAnimations(), provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
+    providers: [provideNoopAnimations(), provideRouter([]), provideHttpClient(withXhr()), provideHttpClientTesting()],
   });
 
   const control = TestBed.inject(HttpTestingController);

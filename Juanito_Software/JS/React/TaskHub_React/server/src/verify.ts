@@ -1029,7 +1029,12 @@ async function run(): Promise<void> {
       hashes.length > 0 &&
         hashes[0].token_hash !== refrescoInicial &&
         /^[0-9a-f]{64}$/.test(hashes[0].token_hash),
-      hashes[0]?.token_hash?.slice(0, 16) + '…',
+      // Ni un trozo del hash al registro: basta con decir si tiene el formato.
+      hashes.length === 0
+        ? 'sin sesiones guardadas'
+        : /^[0-9a-f]{64}$/.test(hashes[0].token_hash)
+          ? 'SHA-256 en hexadecimal (64 caracteres)'
+          : 'formato inesperado',
     );
 
     // ── Rotación ─────────────────────────────────────────────────────────
@@ -1484,10 +1489,18 @@ async function run(): Promise<void> {
     // sea un script externo. La ruta concreta no se comprueba con una cadena
     // escrita a mano —eso ya obligó a tocar esta línea al cambiarla—: de que
     // el navegador la encuentre se ocupa la comprobación que la resuelve.
-    const scriptExterno = /<script[^>]+src="[^"]+"[^>]*>\s*<\/script>/.exec(htmlDelPlayground)?.[0];
+    // Las expresiones no distinguen mayúsculas y aceptan atributos y espacios
+    // en la etiqueta de cierre (`</script >`): como filtro de HTML, una versión
+    // más estricta dejaría pasar variantes válidas para el navegador (CodeQL
+    // #283/#284).
+    const scriptExterno = /<script\b[^>]*\bsrc\s*=\s*"[^"]+"[^>]*>\s*<\/script\b[^>]*>/i.exec(
+      htmlDelPlayground,
+    )?.[0];
+    // Un bloque en línea es cualquier <script> sin atributo src.
+    const scriptEnLinea = /<script\b(?![^>]*\bsrc\s*=)[^>]*>/i.test(htmlDelPlayground);
     check(
       'El playground carga su lógica desde un fichero, no desde un bloque en línea',
-      !!scriptExterno && scriptExterno.includes('defer') && !/<script>/.test(htmlDelPlayground),
+      !!scriptExterno && /\bdefer\b/i.test(scriptExterno) && !scriptEnLinea,
       scriptExterno ?? 'no hay ningún script externo',
     );
 
@@ -2045,9 +2058,9 @@ async function run(): Promise<void> {
       'La contraseña se guarda hasheada, nunca en claro',
       !hashTras[0].password_hash.includes(cambNueva) &&
         hashTras[0].password_hash.startsWith('$2'),
-      // Solo el prefijo del algoritmo y el coste: identifica bcrypt sin sacar
-      // material del hash al registro.
-      hashTras[0].password_hash.slice(0, 7),
+      // Ni el prefijo del hash al registro: CodeQL lo trata, con razón, como
+      // dato sensible (#285). Basta con decir si tiene formato bcrypt.
+      hashTras[0].password_hash.startsWith('$2') ? 'formato bcrypt ($2…)' : 'NO es bcrypt',
     );
 
     // ── Límite por cuenta ────────────────────────────────────────────────
