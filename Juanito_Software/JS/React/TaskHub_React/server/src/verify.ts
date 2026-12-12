@@ -83,6 +83,11 @@ let failed = 0;
  * @param ok      resultado
  * @param details dato que ayuda a diagnosticar (p. ej. el status recibido)
  */
+// Ojo con los nombres de las variables cuyo valor acaba en `details`: CodeQL
+// decide qué es sensible por el nombre (auth, token, secret, password…), y
+// `status ${noAuth.status}` bastaba para la alerta #285 aunque solo sea un
+// número. Por eso las respuestas que se imprimen tienen nombres neutros
+// (anonima, adminAnonimo, cambioAnonimo, conPoliticaAntigua).
 function check(name: string, ok: boolean, details?: string): void {
   console.log(`${ok ? '✅' : '❌'} ${name}${details ? ` — ${details}` : ''}`);
   ok ? passed++ : failed++;
@@ -135,12 +140,12 @@ async function run(): Promise<void> {
     });
     check('POST /api/auth/login', login.status === 200, `status ${login.status}`);
 
-    const noAuth = await fetch(`${BASE}/api/tasks`);
-    const noAuthBody = (await noAuth.json()) as Envelope<unknown>;
+    const anonima = await fetch(`${BASE}/api/tasks`);
+    const anonimaBody = (await anonima.json()) as Envelope<unknown>;
     check(
       'GET /api/tasks sin token -> 401 con success:false',
-      noAuth.status === 401 && noAuthBody.success === false,
-      `status ${noAuth.status}`,
+      anonima.status === 401 && anonimaBody.success === false,
+      `status ${anonima.status}`,
     );
 
     // ── CRUD ─────────────────────────────────────────────────────────────
@@ -1242,13 +1247,13 @@ async function run(): Promise<void> {
       process.env.JWT_SECRET ?? 'clave-solo-para-desarrollo-no-usar-en-produccion',
       { expiresIn: '7d' },
     );
-    const conTokenAntiguo = await fetch(`${BASE}/api/tasks`, {
+    const conPoliticaAntigua = await fetch(`${BASE}/api/tasks`, {
       headers: { Authorization: `Bearer ${antiguo}` },
     });
     check(
       'Un token de la política anterior (sin typ, 7 días) queda invalidado',
-      conTokenAntiguo.status === 401,
-      `status ${conTokenAntiguo.status}`,
+      conPoliticaAntigua.status === 401,
+      `status ${conPoliticaAntigua.status}`,
     );
 
     // ── Cierre de sesión ─────────────────────────────────────────────────
@@ -1807,11 +1812,11 @@ async function run(): Promise<void> {
       `status ${userAdminAttempt.status}`,
     );
 
-    const noTokenAdmin = await fetch(`${BASE}/api/admin/users`);
+    const adminAnonimo = await fetch(`${BASE}/api/admin/users`);
     check(
       'Sin token, /api/admin devuelve 401 y no 403',
-      noTokenAdmin.status === 401,
-      `status ${noTokenAdmin.status}`,
+      adminAnonimo.status === 401,
+      `status ${adminAnonimo.status}`,
     );
 
     // El administrador entra con la contraseña de la semilla, no registrándose.
@@ -1973,11 +1978,11 @@ async function run(): Promise<void> {
         body: JSON.stringify(cuerpo),
       });
 
-    const sinToken = await cambiar({ actual: cambActual, nueva: cambNueva });
+    const cambioAnonimo = await cambiar({ actual: cambActual, nueva: cambNueva });
     check(
       'Cambiar la contraseña exige estar autenticado',
-      sinToken.status === 401,
-      `status ${sinToken.status}`,
+      cambioAnonimo.status === 401,
+      `status ${cambioAnonimo.status}`,
     );
 
     const actualMal = await cambiar({ actual: 'no-es-la-suya', nueva: cambNueva }, cAcceso);

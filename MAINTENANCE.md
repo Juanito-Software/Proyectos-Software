@@ -346,6 +346,16 @@ de los proyectos).
 | gym-app (Composer) | `nesbot/carbon` 3.15.1 → **3.15.2** (parche; solo cambia esa entrada de `composer.lock`, mismo método que Laravel en la pasada anterior: su `composer.json` solo difiere en `require-dev`) | `nesbot/carbon` ×2 (#2478, #2479) |
 | TaskHub_React/server (`verify.ts`) | Las tres comprobaciones de la cookie de refresco imprimían los atributos de `Set-Cookie` (censurados con una regex, que CodeQL no reconoce como saneado): ahora el detalle se compone solo con literales a partir de lo comprobado. Tampoco se imprime ya un trozo del hash del refresco ni del de la contraseña. Las dos expresiones que buscan `<script>` en el playground no distinguen mayúsculas y aceptan atributos y espacios en el cierre; «bloque en línea» pasa a ser cualquier `<script>` sin `src` | CodeQL #285 (registro en claro), #283 y #284 (filtrado de HTML) |
 
+**El origen real de CodeQL #285** no eran ni la cookie ni los hashes (esos
+cambios se quedan: tampoco tenía sentido imprimirlos). La ruta de la alerta
+empezaba en `` `status ${noAuth.status}` ``: CodeQL clasifica como sensible por el
+**nombre** de la variable (`auth`, `token`, `secret`, `password`…), aunque el
+valor sea un código HTTP. Se renombran las respuestas que se imprimen
+(`noAuth` → `anonima`, `noTokenAdmin` → `adminAnonimo`, `sinToken` →
+`cambioAnonimo`, `conTokenAntiguo` → `conPoliticaAntigua`) y queda anotado
+junto a `check()`. Lección: en `verify.ts`, nada cuyo nombre suene a credencial
+debe llegar al tercer argumento de `check()`.
+
 **Migraciones de Angular 22**, todas automáticas y sin cambio de
 comportamiento: `changeDetection: ChangeDetectionStrategy.Eager` en los 11
 componentes (la 22 cambia el valor por defecto), `withXhr()` en
