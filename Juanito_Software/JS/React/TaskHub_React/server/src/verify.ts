@@ -983,20 +983,37 @@ async function run(): Promise<void> {
     );
 
     const atributos = atributosCookie(sesion);
+    // El detalle que se imprime se compone solo con literales, a partir de lo
+    // que se comprueba. Aunque `atributos` ya va censurado, sigue derivando de
+    // la cabecera Set-Cookie y CodeQL no reconoce el replace como saneado
+    // (#285): así no llega al registro ni un carácter de la cabecera.
+    const resumenCookie = !atributos
+      ? 'sin cabecera'
+      : [
+          /HttpOnly/i.test(atributos) ? 'HttpOnly' : 'sin HttpOnly',
+          /SameSite=Strict/i.test(atributos)
+            ? 'SameSite=Strict'
+            : /SameSite=Lax/i.test(atributos)
+              ? 'SameSite=Lax'
+              : /SameSite=None/i.test(atributos)
+                ? 'SameSite=None'
+                : 'sin SameSite',
+          /Path=\/api\/auth/i.test(atributos) ? 'Path=/api/auth' : 'otra ruta',
+        ].join('; ');
     check(
       'La cookie de refresco es HttpOnly: el JavaScript de la página no la ve',
       /HttpOnly/i.test(atributos),
-      atributos || 'sin cabecera',
+      resumenCookie,
     );
     check(
       'La cookie va con SameSite=Strict, que es lo que cierra el CSRF',
       /SameSite=Strict/i.test(atributos),
-      atributos || 'sin cabecera',
+      resumenCookie,
     );
     check(
       'La cookie se limita a /api/auth y no viaja al resto de la API',
       /Path=\/api\/auth/i.test(atributos),
-      atributos || 'sin cabecera',
+      resumenCookie,
     );
 
     const jwtDecode = (await import('jsonwebtoken')).default;
@@ -1261,7 +1278,7 @@ async function run(): Promise<void> {
       /taskhub_refresh=;/.test(salida.headers.getSetCookie().join('|')),
       // Sin volcar la cabecera: la de borrado va vacía, pero imprimirla tal
       // cual invitaría a copiar el mismo patrón donde sí lleva token.
-      `${salida.headers.getSetCookie().length} cabecera(s) Set-Cookie`,
+      salida.headers.getSetCookie().length > 0 ? 'con Set-Cookie' : 'sin Set-Cookie',
     );
 
     const trasSalir = await renovar(refresco1);
