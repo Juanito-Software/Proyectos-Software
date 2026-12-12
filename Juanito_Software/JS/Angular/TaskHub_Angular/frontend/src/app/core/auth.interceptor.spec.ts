@@ -5,6 +5,7 @@ import {
   HttpClient,
   provideHttpClient,
   withInterceptorsFromDi,
+  withXhr
 } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
@@ -46,7 +47,7 @@ function montar(tokenInicial: string | null = 'token-viejo') {
   TestBed.configureTestingModule({
     providers: [
       provideRouter([]),
-      provideHttpClient(withInterceptorsFromDi()),
+      provideHttpClient(withXhr(), withInterceptorsFromDi()),
       provideHttpClientTesting(),
       { provide: AuthService, useValue: doble },
       { provide: HTTP_INTERCEPTORS, useClass: AuthInterceptor, multi: true },

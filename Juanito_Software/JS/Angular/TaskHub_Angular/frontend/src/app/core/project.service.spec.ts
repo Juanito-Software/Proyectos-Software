@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 
 import { ProjectService } from './project.service';
@@ -23,7 +23,7 @@ describe('ProjectService', () => {
   beforeEach(() => {
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
-      providers: [ProjectService, provideHttpClient(), provideHttpClientTesting()],
+      providers: [ProjectService, provideHttpClient(withXhr()), provideHttpClientTesting()],
     });
     servicio = TestBed.inject(ProjectService);
     control = TestBed.inject(HttpTestingController);

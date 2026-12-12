@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
@@ -61,7 +61,7 @@ async function montar(tareas: Task[] = []) {
     providers: [
       provideNoopAnimations(),
       provideRouter([{ path: 'projects/:id', component: ProjectDetailComponent }]),
-      provideHttpClient(),
+      provideHttpClient(withXhr()),
       provideHttpClientTesting(),
     ],
   });
@@ -120,7 +120,7 @@ describe('ProjectDetailComponent', () => {
       providers: [
         provideNoopAnimations(),
         provideRouter([{ path: 'projects/:id', component: ProjectDetailComponent }]),
-        provideHttpClient(),
+        provideHttpClient(withXhr()),
         provideHttpClientTesting(),
       ],
     });

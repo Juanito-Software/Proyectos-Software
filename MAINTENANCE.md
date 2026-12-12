@@ -128,12 +128,12 @@ Convención de estados:
   `corregirVulnerabilidades`); stack subido el 2026-11-23 (rama
   `fixvulnerabilities1`), pendiente de validar._
 
-- [ ] **TaskHub_Angular/frontend: alertas de `tar` bloqueadas por `pacote`.**
-  Las 16 alertas de `tar` solo se corrigen en 8.x y `pacote` (dependencia de
-  `@angular/cli`) sigue en `tar ^7`; con `tar` 8 forzado se rompen `ng add` y
-  `ng update`. Revisar cuando salga un `pacote`/`@angular/cli` con `tar` 8 y
-  quitar entonces el `overrides` de `tar`. _Fuente: 2026-12-12 (rama
-  `fixvulnerabilities3`)._
+- [x] **TaskHub_Angular/frontend: alertas de `tar` bloqueadas por `pacote`.**
+  Las alertas de `tar` solo se corrigen en 8.x y `pacote` (dependencia de
+  `@angular/cli` 21) sigue en `tar ^7`. Resuelto subiendo a Angular 22, cuyo
+  CLI ya no depende de `pacote`: `tar` sale del árbol y sobran los `overrides`.
+  _Fuente: 2026-12-12 (rama `fixvulnerabilities3`) → resuelto 2026-12-12 (rama
+  `fixvulnerabilities4`)._
 
 ## TaskHub_React (del historial, siguen abiertos)
 
@@ -287,6 +287,9 @@ de los proyectos).
 > `torch`, gestionado a mano. Detalle en la entrada fechada `2026-10-31 —
 > Vulnerabilidades`.
 
+- **Dependabot y CodeQL (2026-12-12, cuarta pasada):** Angular 22 en
+  TaskHub_Angular/frontend (cierra todas las de `tar`), Carbon 3.15.2 y CodeQL
+  #283–#285; #265 se descarta por diseño (ver entrada fechada).
 - **Dependabot (2026-12-12, tercera pasada):** `ws`, `engine.io`,
   `cross-spawn`, `minimatch`, `glob` y Laravel 12.77.0 corregidos; quedan
   abiertas las 16 de `tar` en TaskHub_Angular/frontend, bloqueadas por `pacote`
@@ -332,6 +335,46 @@ de los proyectos).
   equivaldría a señalar los commits anteriores al arreglo.
 
 ---
+
+## 2026-12-12 — Vulnerabilidades: cuarta pasada, Angular 22 (rama `fixvulnerabilities4`)
+
+### Corregidas
+
+| Proyecto | Cambio | Alertas |
+| --- | --- | --- |
+| TaskHub_Angular/frontend | **Angular 21 → 22** (`ng update` de core, cli, material y cdk) y **TypeScript 5.9 → 6.0**. Se quitan todos los `overrides` de la pasada anterior: `@angular/cli` 22 ya no depende de `pacote` y `@angular/build` usa `tinyglobby`, así que `tar`, `glob`, `minimatch` y `cross-spawn` salen del árbol | `tar` ×18 (#2402–#2409, #2411, #2450–#2457, #2471, #2472) y los avisos moderados de la cadena del CLI (`sigstore`, `tuf-js`, `beasties`, `css-what`…) |
+| gym-app (Composer) | `nesbot/carbon` 3.15.1 → **3.15.2** (parche; solo cambia esa entrada de `composer.lock`, mismo método que Laravel en la pasada anterior: su `composer.json` solo difiere en `require-dev`) | `nesbot/carbon` ×2 (#2478, #2479) |
+| TaskHub_React/server (`verify.ts`) | Las comprobaciones del hash del refresco y del de la contraseña ya no imprimen un trozo del hash, solo si tiene el formato esperado. Las dos expresiones que buscan `<script>` en el playground no distinguen mayúsculas y aceptan atributos y espacios en el cierre; «bloque en línea» pasa a ser cualquier `<script>` sin `src` | CodeQL #285 (registro en claro), #283 y #284 (filtrado de HTML) |
+
+**Migraciones de Angular 22**, todas automáticas y sin cambio de
+comportamiento: `changeDetection: ChangeDetectionStrategy.Eager` en los 11
+componentes (la 22 cambia el valor por defecto), `withXhr()` en
+`provideHttpClient` (app y specs), `withNoIncrementalHydration()`, supresión de
+dos diagnósticos extendidos en `tsconfig.app/spec.json`, y
+`trustProxyHeaders: ['x-forwarded-host', 'x-forwarded-proto']` en
+`src/server.ts`, que conserva lo que la 21 hacía por defecto. Este último solo
+tiene sentido detrás de un proxy inverso; comentado en el código.
+
+**Requisito nuevo:** Angular 22 pide Node `^22.22.3 || ^24.15.0 || >=26`. El CI
+usa `node-version: "22"` (la última 22.x); en local hay que tener al menos
+22.22.3.
+
+### Verificación
+
+- Frontend: `npm audit` 0 avisos sin `overrides`; `ng build` con prerender SSR
+  correcto y Vitest **103/103**.
+- `verify.ts`: `tsc --noEmit` y `eslint` limpios; las nuevas expresiones
+  aceptan el `index.html` real del playground (script externo con `defer`, sin
+  bloques en línea). El script completo necesita servidor y PostgreSQL: lo
+  ejecuta el CI.
+- Carbon: sin acceso a Packagist; lo valida el job de PHP del CI.
+
+### No corregido a propósito
+
+- **CodeQL #265 (Missing CSRF middleware, TaskHub_Angular/backend):** decisión
+  de diseño documentada en `src/app.ts`: la API usa Bearer y la única cookie
+  (refresco) va con `sameSite: 'strict'` y ruta acotada. Se descarta en GitHub
+  como «Won't fix» (lo hace el usuario).
 
 ## 2026-12-12 — Vulnerabilidades: tercera pasada (rama `fixvulnerabilities3`)
 
