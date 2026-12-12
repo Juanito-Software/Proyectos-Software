@@ -128,6 +128,13 @@ Convención de estados:
   `corregirVulnerabilidades`); stack subido el 2026-11-23 (rama
   `fixvulnerabilities1`), pendiente de validar._
 
+- [ ] **TaskHub_Angular/frontend: alertas de `tar` bloqueadas por `pacote`.**
+  Las 16 alertas de `tar` solo se corrigen en 8.x y `pacote` (dependencia de
+  `@angular/cli`) sigue en `tar ^7`; con `tar` 8 forzado se rompen `ng add` y
+  `ng update`. Revisar cuando salga un `pacote`/`@angular/cli` con `tar` 8 y
+  quitar entonces el `overrides` de `tar`. _Fuente: 2026-12-12 (rama
+  `fixvulnerabilities3`)._
+
 ## TaskHub_React (del historial, siguen abiertos)
 
 - [x] **Encadenar el despliegue al CI.** Render ya espera al pipeline: un commit
@@ -280,6 +287,10 @@ de los proyectos).
 > `torch`, gestionado a mano. Detalle en la entrada fechada `2026-10-31 —
 > Vulnerabilidades`.
 
+- **Dependabot (2026-12-12, tercera pasada):** `ws`, `engine.io`,
+  `cross-spawn`, `minimatch`, `glob` y Laravel 12.77.0 corregidos; quedan
+  abiertas las 16 de `tar` en TaskHub_Angular/frontend, bloqueadas por `pacote`
+  (ver entrada fechada).
 - **Dependabot (2026-12-12):** `filelock` 4.2.5 → 4.5.1 en FPS-AI-Toolkit
   (alertas #2414–#2443). Ver entrada fechada.
 - **Dependabot (2026-11-23):** segunda pasada en la rama `fixvulnerabilities1`:
@@ -321,6 +332,60 @@ de los proyectos).
   equivaldría a señalar los commits anteriores al arreglo.
 
 ---
+
+## 2026-12-12 — Vulnerabilidades: tercera pasada (rama `fixvulnerabilities3`)
+
+Resto de alertas Dependabot abiertas tras el PR #151 (filelock). Se cruzaron con
+`npm audit` sobre cada lockfile y con los avisos de Laravel.
+
+### Corregidas
+
+| Proyecto | Cambio | Alertas |
+| --- | --- | --- |
+| unified-chat-widget | `ws` ^8.21.1 → **^8.23.2** (dependencia directa) | `ws` (#2449) |
+| JSGameChat | `npm update` de la cadena Socket.IO: `engine.io` 6.6.11 → 6.6.13, `ws` 8.23.2, `socket.io-adapter` 2.5.9 (solo `package-lock.json`) | `engine.io` ×2 (#2447, #2463), `ws` (#2448) |
+| TaskHub_React (raíz) | `npm update` de `eslint` 10.17, `typescript-eslint` 8.75 y `cross-spawn` 7.1.2; con ellos `minimatch` pasa a 11.0.12 sin overrides (solo `package-lock.json`) | `cross-spawn` (#2446), `minimatch` ×2 (#2400, #2459) |
+| TaskHub_Angular/backend | Igual que React, más `overrides` de `effect` ^3.22.6 y `deepmerge-ts` ^8.0.2: `prisma` 6 los fija exactos (3.21.0 y 7.1.5) en `@prisma/config` | `cross-spawn` (#2445), `minimatch` ×2 (#2398, #2460); además los avisos *high* de `effect` y `deepmerge-ts` de `npm audit` |
+| TaskHub_Angular/frontend | `@angular/cli`/`@angular/build` 21.2.33 y `overrides`: `cross-spawn` ^7.1.2, `minimatch` ^11.0.12, `glob` ^15.0.3, `css-what` ^8.1.0, `tar` ^7.5.24 | `cross-spawn` (#2444), `minimatch` ×2 (#2399, #2458), `glob` (#2401), `tar` (#2410, PAX size Infinity) |
+| gym-app (Composer) | `laravel/framework` v12.73.0 → **v12.77.0** (12.75.0 es la mínima que cubre todos los avisos de la rama 12) | `laravel/framework` ×2 (#2412 JSON body DoS, #2413 exponentes extremos) |
+
+**Laravel sin `composer update`:** Packagist no era accesible desde el entorno
+del agente. El `composer.json` de `laravel/framework` es idéntico entre v12.73.0
+y v12.77.0 (mismos `require`, `conflict`, `replace`, `autoload`), así que en
+`composer.lock` solo cambian versión, `reference`, URL del zip y fecha de esa
+entrada; ninguna otra dependencia se mueve. Lo valida el job de PHP del CI
+(`composer install` + PHPUnit en 8.2).
+
+### Verificación
+
+- `npm audit --package-lock-only`: 0 avisos en unified-chat-widget, JSGameChat,
+  TaskHub_React y TaskHub_Angular/backend; en el frontend solo quedan los de
+  `tar` (ver abajo).
+- TaskHub_React: `npm ci` + `eslint .` sin errores.
+- TaskHub_Angular/backend: `eslint` limpio; Vitest **162/162** (los 13 contra
+  PostgreSQL necesitan BD). `prisma generate` no pudo ejecutarse (sin acceso a
+  `binaries.prisma.sh`); se comprobó que `@prisma/config` carga un
+  `prisma.config.ts` con `effect` 3.22.6 y `deepmerge-ts` 8. Lo cubre el CI.
+- TaskHub_Angular/frontend: `ng build` (con prerender SSR) y Vitest **103/103**;
+  `pacote` (el que usa `ng add`/`ng update`) extrae paquetes y `ignore-walk` y
+  `cacache` funcionan con `minimatch` 11 y `glob` 15.
+
+### Observado y no corregido
+
+- **`tar` en TaskHub_Angular/frontend (16 alertas restantes: #2402–#2409,
+  #2411, #2450–#2457).** Solo se corrigen en `tar` 8.x, y `pacote` (incluso la
+  22.0.2, la última) pide `tar ^7`: forzando `tar` 8 por `overrides`, `pacote`
+  falla al extraer (`this.dest.on is not a function`), es decir, se rompen
+  `ng add` y `ng update`. Es dependencia de desarrollo de `@angular/cli` y solo
+  procesa tarballs del registro npm. Se fija `tar` ^7.5.24 (corrige #2410) y se
+  deja abierto hasta que `pacote` adopte `tar` 8.
+- `npm audit` del frontend marca además avisos moderados en la cadena de
+  `@angular/cli`/`@angular/build` (`sigstore`, `tuf-js`, `pacote`, `beasties`…)
+  cuyo arreglo es Angular 22 (salto de major). Sin alerta Dependabot asociada.
+- Preexistente: `composer validate` de gym-app avisa de que `composer.lock` no
+  está al día con `composer.json` (ya pasaba antes de este cambio; viene de
+  generar el lock en una copia con `platform.php = 8.2`). `composer install` lo
+  acepta. Se arregla en el próximo `composer update` con acceso a Packagist.
 
 ## 2026-12-12 — Vulnerabilidades: filelock en FPS-AI-Toolkit
 
