@@ -280,6 +280,8 @@ de los proyectos).
 > `torch`, gestionado a mano. Detalle en la entrada fechada `2026-10-31 —
 > Vulnerabilidades`.
 
+- **Dependabot (2026-12-12):** `filelock` 4.2.5 → 4.5.1 en FPS-AI-Toolkit
+  (alertas #2414–#2443). Ver entrada fechada.
 - **Dependabot (2026-11-23):** segunda pasada en la rama `fixvulnerabilities1`:
   quitado `@retconned/kick-js` (cierra la cadena `puppeteer`), `hono`, Laravel,
   JasperReports 7 y `torch` 2.14.1; sin alertas conocidas pendientes salvo las
@@ -319,6 +321,25 @@ de los proyectos).
   equivaldría a señalar los commits anteriores al arreglo.
 
 ---
+
+## 2026-12-12 — Vulnerabilidades: filelock en FPS-AI-Toolkit
+
+Tanda de alertas Dependabot de `filelock` (pip) en
+`Python/FPS-AI-Toolkit/requirements.txt`: **#2414–#2443** (5 moderate y el resto
+low), todas sobre `ReadWriteLock`, `SoftReadWriteLock`, `SoftFileLock` y
+`StrictSoftFileLock` (journals de SQLite plantados, reutilización de inodos,
+oplocks de Windows, directorios compartidos…).
+
+- **`filelock` 4.2.5 → 4.5.1.** Según los avisos de GitHub, todas afectan a
+  `< 4.3.0` y se corrigen en 4.3.0; se fija la última publicada (4.5.1), que
+  sigue pidiendo Python ≥ 3.11 (el venv es 3.11.9).
+- **Riesgo bajo:** el código del proyecto no importa `filelock`; llega por
+  `torch` (que lo pide sin cota superior). Ninguna de las clases vulnerables se
+  usa en el proyecto, y los ataques exigen otra cuenta local con escritura en el
+  directorio del lock.
+- `requirements-lock.txt` sigue desfasado (`filelock` 3.29.0, `torch` 2.1.0): no
+  lo lee Dependabot y no se ha tocado en esta tanda. Regenerarlo con
+  `pip freeze` desde el venv cuando se reinstale el stack de torch 2.14.1.
 
 ## 2026-11-23 — Vulnerabilidades: segunda pasada (rama `fixvulnerabilities1`)
 

@@ -66,7 +66,10 @@ typing_extensions==4.15.0
 # torch 2.14 exige sympy>=1.13.3 (con 2.6.0 estaba fijada en 1.13.1)
 sympy==1.14.0
 networkx==3.6.1
-filelock==4.2.5
+# filelock llega por torch; el codigo no lo importa. 4.2.5 -> 4.5.1: las
+# alertas de ReadWriteLock/SoftFileLock/StrictSoftFileLock (#2414-#2443) se
+# corrigen en 4.3.0. Pide Python >= 3.11 (el venv es 3.11.9).
+filelock==4.5.1
 fsspec==2026.9.0
 
 # Módulos locales (no PyPI; mantenlos en tu repo)
