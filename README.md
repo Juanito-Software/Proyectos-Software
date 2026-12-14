@@ -41,7 +41,7 @@ y, cuando aplica, una carpeta `docs/` con notas y documentación adicional.
 
 | Proyecto | Descripción |
 |---|---|
-| `BatchProcessor` | Motor de integración de datos sobre Spring Batch: mueve registros entre CSV, API REST y base de datos en las 9 combinaciones, con la entidad resuelta en tiempo de ejecución. 20 tests que ejecutan las nueve rutas de punta a punta sobre H2 en memoria, en CI |
+| `BatchProcessor` | Motor de integración de datos sobre Spring Batch: mueve registros entre CSV, API REST y base de datos en las 9 combinaciones, con la entidad resuelta en tiempo de ejecución. 22 tests que ejecutan las nueve rutas de punta a punta sobre H2 en memoria, en CI |
 | `HashTools` | Utilidades de hashing y criptografía (validación de contraseñas, AES) |
 | `RadioStack` | Emisora de radio por internet multi-módulo (core, api, persistence, stream, admin) sobre 
              Icecast. Autenticación JWT compartida por HTTP y por el CONNECT de STOMP, y chat en directo sobre 
@@ -90,7 +90,6 @@ y, cuando aplica, una carpeta `docs/` con notas y documentación adicional.
 | `FastApi/TaskHub` | Gestor de tareas estilo Kanban (backend FastAPI con JWT + frontend React). 55 tests con pytest sobre SQLite en memoria, en CI |
 | `ToDoList` | Lista de tareas de escritorio |
 | `VocoderSynth` | Vocoder en tiempo real |
-| `YoutubeToMp3` / `YoutubeToMp4` | Descarga y conversión de vídeo/audio |
 
 ### 🦀 Rust
 
@@ -139,8 +138,8 @@ cumplir):
 
 | Proyecto | Tests | Sobre qué |
 | --- | --- | --- |
-| BatchProcessor | 20 | H2 en memoria |
-| RadioStack | 166 | JUnit 5 y Mockito; la cadena de filtros con MockMvc, y 10 sobre PostgreSQL real: 7 ejecutan las migraciones de Flyway y validan el esquema contra las entidades, y 3 recorren el chat por STOMP de punta a punta. Sin `RADIOSTACK_DB_TESTS` ese grupo se salta y corren 155 |
+| BatchProcessor | 22 | H2 en memoria |
+| RadioStack | 166 | JUnit 5 y Mockito; la cadena de filtros con MockMvc, y 10 sobre PostgreSQL real: 7 ejecutan las migraciones de Flyway y validan el esquema contra las entidades, y 3 recorren el chat por STOMP de punta a punta. Sin `RADIOSTACK_DB_TESTS` ese grupo se salta y corren 156 |
 | TaskHub_Angular (backend) | 175 | Vitest; 13 sobre PostgreSQL real que aplican la migración de Prisma y comprueban restricciones, cascadas y el filtro de visibilidad |
 | TaskHub_Angular (frontend) | 103 | Vitest sobre el constructor de Angular |
 | TaskHub (FastAPI) | 55 | pytest sobre SQLite en memoria |
@@ -155,7 +154,7 @@ cumplir):
 | Forge (C) | 75 | `tests/test_forge.ps1` en Windows (MSYS2 UCRT64): empaquetar, validar y extraer FGA1/FGA2, y rechazos de rutas peligrosas, dispositivos reservados y junctions |
 | TaskHub_React | 983 | Cuatro capas, incluido navegador real |
 
-Suman **2.131 tests** que se ejecutan en cada push, 1.148 de ellos en `ci.yml`.
+Suman **2.133 tests** que se ejecutan en cada push, 1.150 de ellos en `ci.yml`.
 
 ### Dos comprobaciones obligatorias, y por qué
 
@@ -195,7 +194,7 @@ Estado actual:
 | Análisis de código (CodeQL) | **0 abiertas** de 256 · las diez familias de problemas corregidas |
 | Escaneo de secretos | Revisado · credenciales expuestas retiradas y revocadas |
 | Dependabot (npm, Composer, Maven) | Saneado (2026-11-23) · corregidas todas las alertas: se retiró la dependencia `@retconned/kick-js` que bloqueaba la cadena de `puppeteer` y JasperReportExecutor migró a JasperReports 7. Detalle en `MAINTENANCE.md` |
-| Dependabot (pip) | Saneado (2026-11-23) · PyJWT, Werkzeug, Pillow, filelock y fsspec corregidos; `torch` de FPS-AI-Toolkit subido a 2.14.1+cu126 (stack gestionado a mano, ver `dependabot.yml`), **pendiente de validar en la GPU** |
+| Dependabot (pip) | Saneado (2026-11-23) · PyJWT, Werkzeug, Pillow, filelock y fsspec corregidos; `torch` de FPS-AI-Toolkit subido a 2.14.1+cu126 (stack gestionado a mano, ver `dependabot.yml`), validado el 2026-12-14 en una RTX 4060 Ti con CUDA 12.6 |
 
 De las 256 alertas de análisis de código, la inmensa mayoría se cerró porque el
 código dejó de tener el problema, no por descarte manual.

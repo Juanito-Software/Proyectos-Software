@@ -106,7 +106,7 @@ para la trasminion de radio estoy usando Icecast + BUTT
   migraciones y validan el esquema contra las entidades, y 3 recorren el chat
   por STOMP de punta a punta).
 
-Sin `RADIOSTACK_DB_TESTS` ese grupo se salta y corren **155**. La cifra se
+Sin `RADIOSTACK_DB_TESTS` ese grupo se salta y corren **156**. La cifra se
 mantiene al día en la tabla «Tests que se ejecutan hoy en cada push» del
 README del repositorio.
 

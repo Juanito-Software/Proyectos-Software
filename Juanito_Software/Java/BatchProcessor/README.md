@@ -65,6 +65,12 @@ vez que se añada un escritor.
 
 ## Rutas soportadas
 
+Al importar un CSV a una base de datos, cada fila recibe una clave nueva. El
+lector ignora los campos con `@Id` y `@GeneratedValue`, como `id` y `personaId`,
+antes de convertir los valores. Volver a importar el mismo archivo añade
+otra copia de sus filas. Las salidas CSV y API conservan los identificadores
+del fichero.
+
 Tres orígenes por tres destinos. **Las nueve tienen un test que las ejecuta de
 punta a punta**, comprobando el resultado —filas en la tabla, líneas en el
 fichero, peticiones enviadas— y no solo que el job termine en `COMPLETED`.
@@ -480,15 +486,17 @@ servicio que debes tener levantado si vas a usarlas.
 mvn test
 ```
 
-**20 tests** que no necesitan MySQL ni red: corren sobre H2 en memoria mediante
+**22 tests** que no necesitan MySQL ni red: corren sobre H2 en memoria mediante
 el perfil `test`, y la API se simula con `MockRestServiceServer`. Cubren el
 arranque del contexto, la resolución de la entidad por reflexión, la validación
 de cabeceras del CSV, la deserialización de la respuesta de la API en entidades,
 el reinicio del estado del lector entre pasos y **las nueve rutas de punta a
 punta**.
 
-Dos detalles que hacen que valgan algo:
+Los tests comprueban además lo siguiente.
 
+- Una importación CSV conserva las filas que ya existen, incluso si coinciden
+  los identificadores de `GenericEntity` o `Persona`.
 - El recorrido CSV → base de datos ejecuta la **configuración real** del
   proyecto, no una inventada para el test: si `entityClass` dejara de encajar
   con `input.csv`, lo detectaría.

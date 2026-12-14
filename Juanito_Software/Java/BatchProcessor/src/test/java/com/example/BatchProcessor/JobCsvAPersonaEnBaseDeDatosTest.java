@@ -48,6 +48,23 @@ class JobCsvAPersonaEnBaseDeDatosTest {
     private JdbcTemplate jdbcTemplate;
 
     @Test
+    void el_csv_respeta_a_la_persona_existente_aunque_coincida_persona_id() {
+        jdbcTemplate.execute("DELETE FROM persona");
+        jdbcTemplate.execute("ALTER TABLE persona ALTER COLUMN persona_id RESTART WITH 1");
+        jdbcTemplate.update("INSERT INTO persona (nombre_completo, empleo) VALUES (?, ?)", "Original", "Docente");
+
+        ResponseEntity<String> respuesta = controlador.runBatchJob(Map.of(
+                "reader", "csvItemReader",
+                "processor", "genericProcessor",
+                "writer", "databaseItemWriter"));
+
+        assertEquals(HttpStatus.OK, respuesta.getStatusCode());
+        assertEquals("Original", jdbcTemplate.queryForObject(
+                "SELECT nombre_completo FROM persona WHERE persona_id = 1", String.class));
+        assertEquals(4, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM persona", Integer.class));
+    }
+
+    @Test
     @DisplayName("Una entidad que no hereda de GenericEntity ya puede guardarse en base de datos")
     void personaSeGuardaEnBaseDeDatos() {
         jdbcTemplate.execute("DELETE FROM persona");

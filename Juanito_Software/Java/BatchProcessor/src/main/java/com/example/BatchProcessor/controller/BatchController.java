@@ -14,6 +14,7 @@ import org.springframework.batch.core.step.builder.StepBuilder;
 import org.springframework.batch.item.ItemProcessor;
 import org.springframework.batch.item.ItemReader;
 import org.springframework.batch.item.ItemWriter;
+import org.springframework.batch.item.database.JpaItemWriter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationContext;
 import org.springframework.http.HttpStatus;
@@ -171,6 +172,7 @@ public class BatchController {
             // ya terminó con los mismos parámetros.
             JobParameters jobParameters = new JobParametersBuilder()        //IMPORTANTE
                     .addString("entityClass", entityClass)
+                    .addString("destinoJpa", Boolean.toString(writer instanceof JpaItemWriter<?>))
                     .addString("Fecha",  " " + System.currentTimeMillis())  // Añadimos el parámetro del archivo
                     .toJobParameters();
 
