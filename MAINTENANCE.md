@@ -81,14 +81,11 @@ Convención de estados:
 
 ## BatchProcessor
 
-- [ ] **Importar un CSV con ids a una tabla con datos sobrescribe filas.** El
-  CSV trae la columna `id`, la entidad usa `IDENTITY` y `JpaItemWriter` hace
-  `merge`: un id del CSV que coincida con una fila existente (o con una recién
-  insertada en el mismo job) se **actualiza** en vez de insertarse, sin aviso.
-  Afecta a `GenericEntity` (y en principio a `Persona`). Decisión de producto
-  pendiente: ignorar los ids del CSV (insertar siempre) o tratarlos como clave
-  real (upsert explícito). _Fuente: 2026-10-31, fallo intermitente de
-  `JobCsvADatabaseTest` en la rama `IncrementarTestsCI`._
+- [x] **Importar un CSV con ids sin sobrescribir filas.** Se eligió insertar
+  siempre y dejar que la base asigne las claves generadas. Comprobado con
+  `GenericEntity` y `Persona` sobre tablas con datos. _Fuente: 2026-10-31,
+  fallo intermitente de `JobCsvADatabaseTest` en `IncrementarTestsCI`.
+  Resuelto 2026-12-14 (rama `Fix_Pendientes_Mantenimiento`)._
 
 ## Seguridad y dependencias
 
@@ -118,15 +115,10 @@ Convención de estados:
   plantillas convertidas al formato 7 y comprobadas contra el render de la 6
   (mismo texto, 0 píxeles de diferencia). _Fuente: 2026-10-31 (rama
   `corregirVulnerabilidades`) → resuelto 2026-11-23 (rama `fixvulnerabilities1`)._
-- [ ] **FPS-AI-Toolkit: validar el nuevo stack de PyTorch en la GPU.**
-  `requirements.txt` ya pide `torch 2.14.1+cu126` y `torchvision 0.29.1+cu126`
-  (cierra las 8 alertas de `torch`), pero no se ha podido probar sin la GPU:
-  reinstalar con el índice cu126 y comprobar `torch.cuda.is_available()` y el
-  detector. Si falla, volver a 2.6.0+cu124. De paso, `requirements.txt` no
-  resuelve del todo: `opencv-python 4.13.0.92` exige `numpy>=2` y se fija
-  `numpy==1.26.4` (preexistente). _Fuente: 2026-10-31 (rama
-  `corregirVulnerabilidades`); stack subido el 2026-11-23 (rama
-  `fixvulnerabilities1`), pendiente de validar._
+- [x] **FPS-AI-Toolkit: validar PyTorch sobre GPU y resolver el conflicto
+  de NumPy y OpenCV.** Inferencia comprobada con ambos modelos locales sobre
+  la RTX 4060 Ti. _Fuente: 2026-10-31 y 2026-11-23 (`fixvulnerabilities1`).
+  Resuelto 2026-12-14 (rama `Fix_Pendientes_Mantenimiento`)._
 
 - [x] **TaskHub_Angular/frontend: alertas de `tar` bloqueadas por `pacote`.**
   Las alertas de `tar` solo se corrigen en 8.x y `pacote` (dependencia de
@@ -333,6 +325,34 @@ de los proyectos).
   el escáner automático; aparecieron leyendo el código. Los detalles de dónde
   estuvo cada una se omiten a propósito: este historial es público y señalarlos
   equivaldría a señalar los commits anteriores al arreglo.
+
+---
+
+## 2026-12-14 — Importación CSV, validación CUDA y mantenimiento del repositorio
+
+Rama `Fix_Pendientes_Mantenimiento`.
+
+- **BatchProcessor.** Los tests con H2 reprodujeron la actualización de una
+  fila previa tanto con `id` como con `personaId`. Para un destino JPA, el
+  lector CSV excluye las claves autogeneradas antes de convertir los valores.
+  Cada importación inserta filas nuevas, incluso al repetir el mismo fichero.
+  Se retiró el reinicio del contador que ocultaba el fallo en el test original.
+  Suite completa en verde y mínimo de CI actualizado.
+- **FPS-AI-Toolkit.** El resolvedor de pip confirmó que OpenCV 4.13.0.92
+  exige NumPy 2 en Python 3.11. Con NumPy 2.2.6, PyTorch 2.14.1+cu126 y
+  torchvision 0.29.1+cu126, `pip check` pasó en un entorno limpio. Se probaron
+  la interoperabilidad con OpenCV y la inferencia de `best.pt` y `yolov8s.pt`
+  con una imagen sintética en `cuda:0` (RTX 4060 Ti). El instalador obtiene
+  las dos ruedas CUDA del índice de PyTorch y comprueba las dependencias.
+- **RadioStack.** Se comprobaron los informes Surefire tras ejecutar Maven
+  sin PostgreSQL y se corrigió el recuento en los README. Los comandos de
+  auditoría remiten a esas fuentes en lugar de copiar cifras.
+- **Limpieza.** Se mantienen las bajas de `YoutubeToMp3`, `YoutubeToMp4`
+  y del fichero vacío `IncrementarTestsCI`. Se retiraron las referencias
+  del catálogo y la regla de exclusión obsoleta. Se conserva el historial.
+- **Privacidad.** Se retiró el identificador personal del README y de la
+  memoria de LeaderBoard Unity en ODT y PDF, incluida la miniatura del ODT.
+  Se comprobó el texto de ambos documentos sin reescribir el historial Git.
 
 ---
 

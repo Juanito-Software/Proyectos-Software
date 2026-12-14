@@ -19,10 +19,8 @@ import lombok.NoArgsConstructor;
  * y los dos constructores. El constructor vacío es imprescindible: lo usan
  * JPA, Jackson y el lector de CSV para instanciar la clase por reflexión.
  *
- * <p>Ojo con el id: es {@code IDENTITY} (lo genera la base), pero el CSV
- * también trae una columna {@code id}. Al escribir con {@code JpaItemWriter}
- * ({@code merge}), un id que ya exista en la tabla se actualiza en vez de
- * insertarse. Está anotado como pendiente en {@code MAINTENANCE.md}.
+ * <p>Al importar desde CSV a JPA se omite {@code id} para que lo genere la
+ * base de datos. Las salidas CSV y API conservan el valor del fichero.
  */
 @Entity
 @Data

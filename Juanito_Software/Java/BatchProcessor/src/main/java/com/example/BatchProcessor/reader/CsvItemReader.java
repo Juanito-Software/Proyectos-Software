@@ -12,9 +12,11 @@ import org.springframework.batch.item.file.mapping.DefaultLineMapper;
 import org.springframework.batch.item.file.transform.DelimitedLineTokenizer;
 import org.springframework.core.io.ClassPathResource;
 
-import jakarta.annotation.PostConstruct;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.Id;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.springframework.validation.DataBinder;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -93,33 +95,56 @@ public class CsvItemReader<T> extends StepExecutionListenerSupport implements It
             throw new IllegalArgumentException("Class not found: " + entityClassName, e);
         }
 
-        // Llamar a initializeReader() después de que entityType esté configurado
         try {
-            initializeReader();
+            initializeReader(Boolean.parseBoolean(stepExecution.getJobParameters().getString("destinoJpa")));
         } catch (IOException | ClassNotFoundException e) {
             throw new RuntimeException("Error initializing the reader", e);
         }
     }
 
 
+    /** Inicializa el lector sin un destino JPA, conservando los ids del CSV. */
+    public void initializeReader() throws IOException, ClassNotFoundException {
+        initializeReader(false);
+    }
+
     /**
      * Valida las cabeceras del fichero y configura el lector delegado: salta la
      * línea de cabeceras, parte cada fila por comas y vuelca los valores en una
      * instancia nueva de la entidad.
      *
+     * @param destinoJpa si la base de datos debe generar las claves de cada fila
      * @throws IOException              si el fichero no existe o no se puede leer
      * @throws ClassNotFoundException   se declara por compatibilidad; la clase
      *                                  ya está resuelta al llegar aquí
      * @throws IllegalArgumentException si el fichero no tiene cabeceras o alguna
      *                                  no es un campo de la entidad
      */
-    public void initializeReader() throws IOException, ClassNotFoundException {
+    private void initializeReader(boolean destinoJpa) throws IOException, ClassNotFoundException {
         // Crear y configurar el FlatFileItemReader
         this.delegate = new FlatFileItemReader<>();
 
         // Validar encabezados
         List<String> headers = extractHeaders(filePath);
         validateHeadersAgainstEntity(headers);
+
+        // Se ignora la clave antes de convertirla. Una importación no debe
+        // actualizar filas por coincidencia con el id del fichero de origen.
+        String[] clavesGeneradas = Arrays.stream(entityType.getDeclaredFields())
+                .filter(campo -> campo.isAnnotationPresent(Id.class)
+                        && campo.isAnnotationPresent(GeneratedValue.class))
+                .map(Field::getName)
+                .toArray(String[]::new);
+
+        BeanWrapperFieldSetMapper<T> mapper = new BeanWrapperFieldSetMapper<>() {
+            @Override
+            protected void initBinder(DataBinder binder) {
+                if (destinoJpa) {
+                    binder.setDisallowedFields(clavesGeneradas);
+                }
+            }
+        };
+        mapper.setTargetType(entityType);
 
         // Configurar el lector
         delegate.setResource(new ClassPathResource(filePath));
@@ -128,9 +153,7 @@ public class CsvItemReader<T> extends StepExecutionListenerSupport implements It
             setLineTokenizer(new DelimitedLineTokenizer() {{
                 setNames(headers.toArray(new String[0]));
             }});
-            setFieldSetMapper(new BeanWrapperFieldSetMapper<>() {{
-                setTargetType(entityType);
-            }});
+            setFieldSetMapper(mapper);
         }});
     }
 

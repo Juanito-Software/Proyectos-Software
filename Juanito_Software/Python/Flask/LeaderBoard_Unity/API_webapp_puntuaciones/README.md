@@ -1,6 +1,6 @@
 # 🏆 Sistema de Leaderboard para Juego en Unity
 
-**Autor:** Juan Bernáldez Pereda · **DNI:** 72231203W · **Versión:** 1.0 · **Licencia:** GNU GPL v3 · **Lenguaje:** Python 3 / C#
+**Autor:** Juan Bernáldez Pereda · **Versión:** 1.0 · **Licencia:** GNU GPL v3 · **Lenguaje:** Python 3 / C#
 
 **Proyecto de Fin de Grado (TFG)** - Desarrollo de Aplicaciones Multiplataforma (DAM)  
 **Curso Académico:** 2024/2025 · **Fecha:** 28 de Septiembre de 2024

@@ -77,40 +77,30 @@ Suite modular de herramientas de **visión artificial e inteligencia artificial*
 ## ⚙️ Requisitos del Sistema
 
 - **Plataforma:** Windows exclusivamente (requiere APIs Win32, DXCam y Registro de Windows)
-- **Python:** 3.10 o 3.11 (64-bit)
+- **Python:** 3.11 (64 bits, versión probada)
 - **GPU NVIDIA** con soporte CUDA (altamente recomendado para inferencia YOLO a 30+ FPS)
 
-### Dependencias de Python
-
-```
-numpy<2
-opencv-python
-Pillow
-mss
-dxcam
-ultralytics
-keyboard
-pywin32
-configparser
-```
-
-Módulos estándar utilizados: `tkinter` · `threading` · `subprocess` · `os` · `sys` · `ctypes` · `winreg`
+Las versiones están fijadas en [requirements.txt](requirements.txt). OpenCV
+4.13 requiere NumPy 2 en Python 3.11. Se verificaron NumPy 2.2.6, PyTorch
+2.14.1+cu126 y torchvision 0.29.1+cu126 en una RTX 4060 Ti, con inferencia
+sobre una imagen sintética en los dos modelos locales.
 
 ---
 
 ## 📦 Instalación
 
-```bash
-cd FPS-AI-Toolkit
+Desde la carpeta del proyecto, ejecuta `setup.bat` en Windows. El instalador
+crea `venv` si falta, obtiene las ruedas CUDA del índice de PyTorch, instala
+las demás dependencias desde PyPI y ejecuta `pip check`. Si tienes un entorno
+antiguo con `torchaudio`, consérvalo aparte y usa un entorno limpio.
 
-# 1. Instalar PyTorch con soporte CUDA (paso crítico)
-pip install torch==2.14.1+cu126 torchvision==0.29.1+cu126 --index-url https://download.pytorch.org/whl/cu126
+```bat
+setup.bat
+call venv\Scripts\activate.bat
+python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
 
-# 2. Instalar el resto de dependencias
-pip install -r requirements.txt
-
-# Comando para Build (opcional)
-python -m PyInstaller MultifuncionFPS.py --noconfirm --onedir --windowed --clean --noupx --hidden-import=torchaudio --hidden-import=torchaudio._extension --collect-all torch --collect-all torchvision --collect-all ultralytics --collect-all cv2 --hidden-import=keyboard --hidden-import=dxcam --hidden-import=win32gui --hidden-import=win32con --hidden-import=winreg --add-binary "matrix_effect.exe;." --add-data "crosshairs;crosshairs" --add-data "FloatTrans;FloatTrans" --add-data "runs/detect/train/weights/best.pt;runs/detect/train/weights"
+rem Compilación opcional con PyInstaller instalado
+python -m PyInstaller MultifuncionFPS.py --noconfirm --onedir --windowed --clean --noupx --collect-all torch --collect-all torchvision --collect-all ultralytics --collect-all cv2 --hidden-import=keyboard --hidden-import=dxcam --hidden-import=win32gui --hidden-import=win32con --hidden-import=winreg --add-binary "matrix_effect.exe;." --add-data "crosshairs;crosshairs" --add-data "FloatTrans;FloatTrans" --add-data "runs/detect/train/weights/best.pt;runs/detect/train/weights"
 ```
 
 ---

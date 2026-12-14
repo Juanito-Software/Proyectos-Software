@@ -212,7 +212,7 @@ jobs:
         include:
           - proyecto: Juanito_Software/Java/BatchProcessor
             # Suelo de tests esperados. Ver el paso de comprobación.
-            minimo: 20
+            minimo: 22
 
           # RadioStack es MULTIMÓDULO, y eso cambia dónde aparecen los informes:
           # cada módulo deja los suyos en su propio target/, no en la raíz del
@@ -282,7 +282,7 @@ jobs:
           # La marca que habilita los tests que necesitan base de datos. En un
           # portatil no esta definida y esos tests se saltan; aqui si, y el paso
           # de abajo NO cuenta los saltados, de modo que si esta variable dejara
-          # de llegar el recuento bajaria de 165 a 155 y el job fallaria. No
+          # de llegar, el recuento caería por debajo del mínimo y el job fallaría. No
           # pueden dejar de ejecutarse en silencio.
           RADIOSTACK_DB_TESTS: "true"
           # Clave solo para el CI. La aplicacion se niega a arrancar sin ella, y

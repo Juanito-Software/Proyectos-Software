@@ -200,9 +200,8 @@ public class BatchConfig {
      * heredar de {@code GenericEntity}, deja de importar que
      * {@code getDeclaredFields()} no devuelva los campos heredados.
      *
-     * <p>Ojo: {@code JpaItemWriter} hace {@code merge}, así que un id que ya
-     * exista en la tabla se <b>actualiza</b> en vez de insertarse (pendiente en
-     * el ToDo de {@code MAINTENANCE.md}).
+     * <p>El escritor hace {@code merge}. En las importaciones desde CSV, el
+     * lector omite la clave autogenerada para que cada fila se inserte.
      *
      * @param entityManagerFactory factoría JPA de la base principal (destino)
      * @return escritor que persiste cualquier {@code @Entity}

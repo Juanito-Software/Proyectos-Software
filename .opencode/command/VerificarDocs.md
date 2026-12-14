@@ -39,9 +39,7 @@ auditoría se solapa con ellos sin conflicto. Comprueba:
   `MAINTENANCE.md` como única fuente consolidada del repo (ToDo + Roadmap +
   historial).
 - **cifras al día**: cada proyecto con tests documenta su cifra en su propio
-  `README.md` (p. ej. BatchProcessor 20, RadioStack 166 —o 155 sin
-  `RADIOSTACK_DB_TESTS`—, FastAPI TaskHub 55, gym-app 41,
-  TaskHub_Angular backend 175 / frontend 103, TaskHub_React 983) y el global
+  `README.md` y el global
   `README.md` las consolida en la tabla «Tests que se ejecutan hoy en cada
   push» y en la suma total («Suman … tests»). Comprueba que esas cifras
   coinciden con el conteo real de tests (informes de CI si hay resultados, o el
