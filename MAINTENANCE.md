@@ -421,6 +421,25 @@ de los proyectos).
 
 ---
 
+## 2026-12-28 — Fallos de CI en el PR #157
+
+- **TaskHub_React.** La auditoría se detenía en el servidor antes de revisar
+  el cliente. Se actualizaron los tres `package-lock.json` sin cambiar los
+  manifiestos ni los umbrales de CI. Vite pasó a 8.4.6 en servidor y cliente,
+  `semver` a 7.8.6 en ambos y a 6.3.2 en la raíz, y `parse5` a 8.1.1 en el
+  cliente. Avisos GHSA-p4f5-76q4-ffq7, GHSA-rfgr-cjwv-66j6 y GHSA-wp8c-jm64-5g84.
+  Se verificaron las auditorías, una instalación limpia con Node 22.24,
+  lint, tipos, pruebas unitarias con cobertura y compilación de producción.
+- **MisServidores WEB (Rust).** Con una cola de capacidad cero, el primer
+  cliente podía ser rechazado antes de que el trabajador empezara a recibir.
+  Se reprodujo el fallo retrasando el arranque en una copia de prueba.
+  La prueba de saturación usa una plaza y tres clientes, exige un cierre
+  real por saturación y comprueba que la primera petición termina con 200.
+  Se verificó la suite completa y se repitió el caso con arranque retrasado.
+  Se conserva el comportamiento del servidor.
+
+---
+
 ## 2026-12-28 — OmniForge: ejecución persistente y flujos
 
 La CLI conserva el estado de los grafos en SQLite. El trabajador de la cola

@@ -1631,25 +1631,40 @@ mod tests {
 
     #[test]
     fn integracion_saturacion_rechaza_sin_colapsar() {
-        // Un solo trabajador y cola en rendezvous: la segunda conexión no
-        // tiene dónde encolarse y se rechaza cerrando el socket.
-        let puerto = arrancar_servidor_de_prueba(1, 0, Duration::from_secs(2));
+        // Una plaza garantiza que la primera conexión entra incluso si el
+        // trabajador aún no ha arrancado. Mientras siga incompleta, solo cabe
+        // un cliente más. Si el trabajador arranca entre las dos aceptaciones,
+        // el rechazado puede ser el segundo en lugar del tercero.
+        let puerto = arrancar_servidor_de_prueba(1, 1, Duration::from_secs(10));
         let mut bloqueante = conectar(puerto);
         bloqueante
             .write_all(b"GET / HT")
             .expect("parcial del primero");
-        bloqueante.flush().expect("flush del primero");
-        // Espera a que el trabajador esté leyendo al primer cliente.
-        thread::sleep(Duration::from_millis(100));
-        let mut segunda = conectar(puerto);
-        segunda
+        let mut clientes = [conectar(puerto), conectar(puerto)];
+        let hubo_rechazo = clientes.iter_mut().rev().any(|cliente| {
+            use std::io::ErrorKind;
+            cliente
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .expect("timeout de lectura");
+            match cliente.read(&mut [0; 1]) {
+                Ok(0) => true,
+                Err(e) if e.kind() == ErrorKind::ConnectionReset => true,
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => false,
+                otro => panic!("Resultado inesperado al saturar la cola: {otro:?}"),
+            }
+        });
+        assert!(hubo_rechazo, "Ninguna conexión se cerró por saturación");
+
+        // El rechazo no debe interrumpir al cliente ya admitido.
+        bloqueante
             .set_read_timeout(Some(Duration::from_secs(2)))
-            .expect("timeout de lectura");
-        let mut respuesta = Vec::new();
-        let _ = segunda.read_to_end(&mut respuesta);
-        // Rechazo controlado: se cierra sin respuesta (o se responde si
-        // encaja en la cola por un carril libre).
-        assert!(respuesta.is_empty());
+            .expect("timeout del primero");
+        bloqueante
+            .write_all(b"TP/1.1\r\nHost: x\r\n\r\n")
+            .expect("completar la primera petición");
+        let mut estado = [0; 15];
+        bloqueante.read_exact(&mut estado).expect("estado HTTP");
+        assert_eq!(&estado, b"HTTP/1.1 200 OK");
     }
 
     #[test]
