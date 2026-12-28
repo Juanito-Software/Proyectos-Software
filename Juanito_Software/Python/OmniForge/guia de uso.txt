@@ -1,0 +1,189 @@
+OMNIFORGE ORIGINAL — GUÍA DE USO
+=================================
+
+Esta guía corresponde a OmniForge original con los parches de navegación
+Playwright y gestión del contexto. Está preparada para Windows y PowerShell.
+
+
+1. PREPARAR OMNIFORGE
+--------------------
+
+Abre PowerShell y ejecuta:
+
+cd "D:\Proyectos\Proyectos-Software\Juanito_Software\Python\OmniForge"
+.\.venv\Scripts\Activate.ps1
+
+Si ya aparece (.venv) en la terminal, no necesitas activar de nuevo el entorno.
+
+Comprueba que Ollama está disponible y que el modelo está instalado:
+
+ollama list
+
+Si Ollama no está funcionando, abre otra terminal y ejecuta:
+
+ollama serve
+
+Deja esa terminal abierta. Si Ollama ya está activo, omite ese paso.
+
+Comprueba el modelo y el contexto configurados en OmniForge:
+
+python -c "from config import CONFIG; print(CONFIG.llm.model, CONFIG.llm.num_ctx)"
+
+En la instalación actual de Juan, el resultado esperado es:
+
+qwen3.5:9b 8192
+
+Google Chrome debe estar instalado para utilizar las herramientas de navegador.
+
+
+2. MODO NORMAL (PLANNER Y AGENTES ESPECIALIZADOS)
+-------------------------------------------------
+
+El planificador organiza la tarea y delega subtareas en agentes especializados.
+Para las tareas exclusivamente web, OmniForge puede dirigir el objetivo
+directamente al agente researcher, que utiliza las herramientas de Playwright.
+
+Sintaxis:
+
+python main.py "Describe aquí la tarea"
+
+Ejemplos:
+
+python main.py "Abre el Bloc de notas y escribe Hola mundo."
+
+python main.py --keep-browser-open "Abre Google Chrome, entra en YouTube, escribe jujalag en el buscador, reproduce el primer vídeo y comprueba que se está reproduciendo."
+
+Modo normal interactivo (permite enviar varias tareas):
+
+python main.py
+
+Cuando aparezca Tarea >, escribe la instrucción y pulsa Enter.
+Escribe exit para terminar la sesión.
+
+
+3. MODO --solo (AGENTE ÚNICO)
+------------------------------
+
+Un único agente ejecuta directamente la tarea, sin pasar por el planificador
+multiagente. Selecciona un conjunto de herramientas según el tipo de objetivo.
+Es adecuado para tareas concretas y para depurar la selección de herramientas.
+
+Sintaxis:
+
+python main.py --solo "Describe aquí la tarea"
+
+Ejemplos:
+
+python main.py --solo "Crea una carpeta llamada PruebaOmniForge en el escritorio."
+
+python main.py --solo --keep-browser-open "Abre Google Chrome, entra en YouTube, escribe jujalag en el buscador, reproduce el primer vídeo y comprueba que se está reproduciendo."
+
+Modo solo interactivo:
+
+python main.py --solo
+
+Escribe las instrucciones cuando aparezca Tarea >.
+Escribe exit para terminar la sesión.
+
+
+4. MANTENER GOOGLE CHROME ABIERTO
+----------------------------------
+
+Añade --keep-browser-open cuando ejecutes una tarea individual de navegador:
+
+python main.py --keep-browser-open "Abre Google Chrome y entra en YouTube."
+
+python main.py --solo --keep-browser-open "Abre Google Chrome y entra en YouTube."
+
+Al terminar, OmniForge espera a que pulses Enter para cerrar su navegador
+y salir. Sin esta opción, el navegador se cierra al finalizar la tarea.
+En modo interactivo, la sesión del navegador se conserva hasta salir
+(salvo que una herramienta la cierre antes).
+
+OmniForge utiliza una sesión de navegador independiente del perfil personal
+de Chrome. Las herramientas de Playwright trabajan con los elementos del DOM
+y no necesitan LLaVA ni Tesseract para las interacciones web.
+
+
+5. EJECUTAR LOS TESTS
+---------------------
+
+Pruebas habituales:
+
+python -m pytest -q --basetemp=".pytest-tmp"
+
+Resultado observado con los dos parches:
+
+136 passed, 2 skipped
+
+Los dos tests omitidos son de integración con un navegador real. Para activarlos,
+comprueba que FFmpeg está disponible. Si su ejecutable se encuentra en
+D:\ffmpeg\bin\ffmpeg.exe, añade esa carpeta al PATH de la terminal:
+
+$env:Path += ";D:\ffmpeg\bin"
+ffmpeg -version
+
+Si no lo localiza, comprueba dónde está instalado:
+
+Get-ChildItem D:\ffmpeg -Filter ffmpeg.exe -Recurse
+
+Activa las pruebas de navegador real y establece la ruta de Chrome:
+
+$env:OMNIFORGE_BROWSER_TEST = "1"
+$env:OMNIFORGE_TEST_CHROMIUM = "C:\Program Files\Google\Chrome\Application\chrome.exe"
+
+Comprueba que esa ruta corresponde a tu instalación de Chrome:
+
+Test-Path $env:OMNIFORGE_TEST_CHROMIUM
+
+Si devuelve False, ajusta la ruta al ejecutable instalado.
+
+Ejecuta la suite completa:
+
+python -m pytest -v -rs --basetemp=".pytest-tmp"
+
+El objetivo es obtener 138 tests superados. Todavía debe confirmarse en
+tu equipo con ambos tests de navegador real habilitados.
+
+Para ejecutar únicamente esas dos pruebas:
+
+python -m pytest tests/test_browser_integration.py -v -rs --basetemp=".pytest-tmp"
+
+Para volver a las pruebas habituales:
+
+Remove-Item Env:OMNIFORGE_BROWSER_TEST -ErrorAction SilentlyContinue
+Remove-Item Env:OMNIFORGE_TEST_CHROMIUM -ErrorAction SilentlyContinue
+
+
+6. GUARDAR UN REGISTRO DE UNA TAREA
+-----------------------------------
+
+Puedes guardar la salida de una ejecución para diagnosticar errores:
+
+python -X utf8 main.py --solo --keep-browser-open "Abre Chrome y entra en YouTube." 2>&1 | Tee-Object -FilePath prueba_omniforge.log
+
+Los registros estructurados de OmniForge se encuentran en la carpeta logs.
+
+Para identificar el archivo JSONL más reciente:
+
+Get-ChildItem .\logs\*.jsonl | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+
+
+7. RECOMENDACIONES
+------------------
+
+- Escribe objetivos claros y, cuando proceda, pide una comprobación observable
+  del resultado. Por ejemplo, verificar que un vídeo está reproduciéndose.
+- Usa --solo para tareas directas y para aislar problemas durante las pruebas.
+- Usa el modo normal cuando quieras que el planificador coordine agentes.
+- No ejecutes tareas destructivas ni entregues credenciales al agente.
+  La protección avanzada y las aprobaciones del roadmap siguen pendientes.
+- La búsqueda y reproducción en YouTube se han comprobado manualmente en
+  modo --solo. Aún hay que confirmar la misma prueba manual en modo normal
+  y distinguir correctamente posibles resultados patrocinados.
+- Si aparece un error de contexto, comprueba la configuración num_ctx.
+  Actualmente está ajustada a 8192, con reducción de observaciones para
+  evitar saturar el modelo.
+- Para salir del entorno virtual cuando hayas terminado:
+
+deactivate

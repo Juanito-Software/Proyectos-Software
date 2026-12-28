@@ -701,7 +701,7 @@ jobs:
   # entorno limpio en cada push es la única forma de detectar que falta una
   # dependencia—.
   #
-  # La matriz admite ahora además OmniForge (115) y GPTDevTeam (82), con dos
+  # La matriz admite ahora además OmniForge y GPTDevTeam, con dos
   # casos distintos de qué instalar o ejecutar: OmniForge solo necesita
   # requirements-dev.txt y GPTDevTeam debe restringir pytest a `tests/` para no
   # contar los ficheros de MetaGPT vendorizado. Cada proyecto declara en la
@@ -730,7 +730,7 @@ jobs:
             # dependencias»).
             requisitos: -r requirements.txt -r requirements-dev.txt
           - proyecto: Juanito_Software/Python/OmniForge
-            minimo: 115
+            minimo: 293
             # Solo requirements-dev.txt: la suite no importa los pesos pesados
             # de requirements.txt (browser-use, playwright, open-interpreter,
             # pyautogui), y instalarlos alargaría el job sin aportar nada.

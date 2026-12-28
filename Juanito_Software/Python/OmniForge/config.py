@@ -13,24 +13,30 @@ load_dotenv()   # carga .env si existe — las vars de entorno tienen prioridad
 
 @dataclass
 class LLMConfig:
+    keep_alive: int | str | None = field(default=None, kw_only=True)  # None: valor por defecto de Ollama
+    request_timeout: float | None = field(default=None, kw_only=True)  # segundos por operación de red; no plazo total
+    reasoning: bool = field(default=False, kw_only=True)
+
     provider: str = "ollama"          # ollama | anthropic | openai | google
-    model: str = "qwen3:8b"
+    model: str = "qwen3.5:9b"
     base_url: Optional[str] = "http://localhost:11434"
     temperature: float = 0.0
     max_tokens: int = 4096
+    num_ctx: int = 8192  # ventana de contexto de Ollama, ajustable según RAM/VRAM
     api_key: Optional[str] = field(default_factory=lambda: os.getenv("ANTHROPIC_API_KEY")
                                                           or os.getenv("OPENAI_API_KEY")
                                                           or os.getenv("GOOGLE_API_KEY"))
     # Cadena de fallback si el provider primario falla (timeout, sobrecarga, error).
-    fallback_providers: list = field(default_factory=lambda: [
-        {"provider": "ollama", "model": "qwen2.5:7b"},
-    ])
+    fallback_providers: list = field(default_factory=list)
 
 
 @dataclass
 class ToolConfig:
     terminal_timeout: int = 60        # segundos máx por comando
-    browser_headless: bool = True
+    browser_headless: bool = False   # visible dedicated browser
+    browser_channel: str = "chrome"
+    browser_executable_path: Optional[str] = None
+    browser_timeout_ms: int = 15000
     filesystem_root: Optional[str] = None   # None = sin restricción
 
 
@@ -105,3 +111,42 @@ class OmniForgeConfig:
 
 # Instancia global — importar desde aquí
 CONFIG = OmniForgeConfig()
+
+# Optional portable overrides. With no environment variables the user's
+# configured models and other defaults remain unchanged.
+CONFIG.llm.model = os.getenv("OMNIFORGE_MODEL", CONFIG.llm.model)
+CONFIG.llm.base_url = os.getenv("OMNIFORGE_OLLAMA_URL", CONFIG.llm.base_url)
+CONFIG.memory.embedding_base_url = os.getenv("OMNIFORGE_OLLAMA_URL", CONFIG.memory.embedding_base_url)
+CONFIG.vision.base_url = os.getenv("OMNIFORGE_OLLAMA_URL", CONFIG.vision.base_url)
+CONFIG.memory.embedding_model = os.getenv("OMNIFORGE_EMBEDDING_MODEL", CONFIG.memory.embedding_model)
+CONFIG.vision.model = os.getenv("OMNIFORGE_VISION_MODEL", CONFIG.vision.model)
+CONFIG.tools.browser_executable_path = os.getenv("OMNIFORGE_CHROME_PATH", CONFIG.tools.browser_executable_path)
+if os.getenv("OMNIFORGE_NUM_CTX"):
+    CONFIG.llm.num_ctx = int(os.environ["OMNIFORGE_NUM_CTX"])
+    if CONFIG.llm.num_ctx < 1:
+        raise ValueError("OMNIFORGE_NUM_CTX debe ser un entero positivo.")
+
+# Configuración opcional de inferencia. No descarga modelos ni cambia el fallback.
+if os.getenv("OMNIFORGE_MAX_TOKENS"):
+    CONFIG.llm.max_tokens = int(os.environ["OMNIFORGE_MAX_TOKENS"])
+    if CONFIG.llm.max_tokens < 1:
+        raise ValueError("OMNIFORGE_MAX_TOKENS debe ser un entero positivo.")
+if os.getenv("OMNIFORGE_KEEP_ALIVE"):
+    import re
+    value = os.environ["OMNIFORGE_KEEP_ALIVE"].strip()
+    if re.fullmatch(r"-1|[0-9]+",value):
+        CONFIG.llm.keep_alive = int(value)
+    elif re.fullmatch(r"[0-9]+(?:ms|s|m|h)",value):
+        CONFIG.llm.keep_alive = value
+    else:
+        raise ValueError("OMNIFORGE_KEEP_ALIVE: usa -1, segundos enteros o una duración como 10m.")
+if os.getenv("OMNIFORGE_OLLAMA_TIMEOUT_SECONDS"):
+    import math
+    CONFIG.llm.request_timeout = float(os.environ["OMNIFORGE_OLLAMA_TIMEOUT_SECONDS"])
+    if not math.isfinite(CONFIG.llm.request_timeout) or CONFIG.llm.request_timeout <= 0:
+        raise ValueError("OMNIFORGE_OLLAMA_TIMEOUT_SECONDS debe ser un número positivo finito.")
+if os.getenv("OMNIFORGE_THINK"):
+    value=os.environ["OMNIFORGE_THINK"].strip().lower()
+    if value not in ("true","false","1","0"):
+        raise ValueError("OMNIFORGE_THINK debe ser true o false.")
+    CONFIG.llm.reasoning=value in ("true","1")

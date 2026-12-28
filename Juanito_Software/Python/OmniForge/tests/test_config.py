@@ -27,10 +27,10 @@ def test_config_por_defecto_crea_todas_las_secciones():
 def test_llm_por_defecto_es_ollama():
     llm = LLMConfig()
     assert llm.provider == "ollama"
-    assert llm.model == "qwen3:8b"
+    assert llm.model == "qwen3.5:9b"
     assert llm.temperature == 0.0
     assert llm.max_tokens == 4096
-    assert llm.fallback_providers == [{"provider": "ollama", "model": "qwen2.5:7b"}]
+    assert llm.fallback_providers == []
 
 
 def test_agente_limita_iteraciones_y_reintentos():

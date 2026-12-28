@@ -15,6 +15,8 @@ from typing import Literal
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import StateGraph, END
+from langchain_core.runnables import RunnableConfig
+from core.browser_contract import select_profile
 
 from core.state import AgentState, PlannerState
 from core.agents import REGISTRY, build_agent
@@ -50,7 +52,8 @@ Tool-to-agent mapping (STRICT — never assign a tool to the wrong agent):
 - find_text_on_screen → coder OR pc_controller
 - take_screenshot / click / type / keyboard → pc_controller
 - run_code / run_command / read_file / write_file → coder
-- web_search / browse_url → researcher
+- browser_open / browser_snapshot / browser_click / browser_type / browser_media_status → researcher
+- Keep a complete browser workflow in one researcher step.
 
 If the user explicitly names a tool (e.g. "use describe_screen"), assign the task to the agent
 that owns that tool — do NOT substitute a different tool.
@@ -100,7 +103,7 @@ def _parse_plan(text: str) -> list[dict]:
 
 # ── Grafo ─────────────────────────────────────────────────────────────────────
 
-def build_planner_graph(config: OmniForgeConfig, memory=None, evaluator=None):
+def build_planner_graph(config: OmniForgeConfig, memory=None, evaluator=None, *, checkpointer=None):
     """
     Construye y compila el Planner.
     memory:    MemoryStore opcional — contexto histórico + hechos.
@@ -125,6 +128,8 @@ def build_planner_graph(config: OmniForgeConfig, memory=None, evaluator=None):
         if config.agent.verbose:
             print(f"\n[Planner] Planificando: {state['task']}")
 
+        if select_profile(state["task"]) == "browser":
+            return {"plan": [{"agent": "researcher", "subtask": state["task"]}], "plan_step": 0, "iteration": state["iteration"] + 1}
         task_content = state["task"]
         if memory:
             ctx = memory.get_context(state["task"])
@@ -138,8 +143,16 @@ def build_planner_graph(config: OmniForgeConfig, memory=None, evaluator=None):
                     mode = "semántica" if len(memory) > config.memory.semantic_threshold else "cronológica"
                     print(f"[Memory] {len(memory)} tareas, recuperación {mode}.")
 
+        prior = state.get("procedure_tools",[])[:30]
+        prompt = planner_system
+        if prior:
+            safe = [n for n in prior if re.fullmatch(r"[a-zA-Z0-9_\-]{1,100}",n)]
+            label = ("Secuencia obligatoria de la skill: " if "procedure_required" in state
+                     else "Previously confirmed tool sequence, advisory only: ")
+            prompt = SystemMessage(content=planner_system.content +
+                                   "\n" + label + " -> ".join(safe))
         response: AIMessage = llm.invoke(
-            [planner_system, HumanMessage(content=task_content)]
+            [prompt, HumanMessage(content=task_content)]
         )
         steps = _parse_plan(response.content)
 
@@ -169,6 +182,8 @@ def build_planner_graph(config: OmniForgeConfig, memory=None, evaluator=None):
             print(f"\n[Planner] Paso {idx + 1}/{total} → [{agent_name}]")
             print(f"  Subtarea: {subtask}")
 
+        trace = []
+        action_trace = []
         if agent_name not in specialized_agents:
             result = f"ERROR: agente '{agent_name}' no registrado. Disponibles: {list(REGISTRY)}"
         else:
@@ -186,25 +201,26 @@ def build_planner_graph(config: OmniForgeConfig, memory=None, evaluator=None):
                 "task": full_subtask,
                 "status": None,
                 "error_count": 0,
+                "procedure_tools": state.get("procedure_tools",[]),
             }
+            if "procedure_required" in state:
+                used = sum(step.get("dispatched", False) for step in state.get("action_trace", []))
+                agent_initial_state["procedure_required"] = state["procedure_required"][used:]
             try:
-                final_agent_state = agent.invoke(agent_initial_state)
+                final_agent_state = agent.invoke(agent_initial_state, config=RunnableConfig(recursion_limit=4 * config.agent.max_iterations + 10))
                 msgs = final_agent_state["messages"]
+                action_trace = final_agent_state.get("action_trace",[])
 
-                # Preferir evidencia real (tool results) sobre el texto final del LLM.
-                # El LLM puede generar texto confuso/anticipatorio; los ToolMessages son hechos.
-                tool_lines = []
-                for m in msgs:
-                    if isinstance(m, ToolMessage) and m.content:
-                        tool_lines.append(f"  [{m.name}] {str(m.content)[:250]}")
-                last_content = getattr(msgs[-1], "content", str(msgs[-1])) or ""
-
-                if tool_lines:
-                    result = "Tool results:\n" + "\n".join(tool_lines[-6:])
-                    if last_content.strip():
-                        result += f"\n\nAgent: {last_content[:300]}"
+                last_content = getattr(msgs[-1], "content", "") or "" if msgs else ""
+                # Never let the planner turn a failed/unverified leaf into a successful plan.
+                status = final_agent_state.get("status", "unverified")
+                if status != "done":
+                    result = f"{'ERROR_SUBTASK' if status == 'error' else 'UNVERIFIED_SUBTASK'}: {status}: {last_content}"
                 else:
-                    result = last_content
+                    result = str(last_content)
+                    if (len(state["plan"]) == 1 and agent_name == "researcher"
+                            and subtask == state["task"]):
+                        trace = [m for m in msgs if getattr(m,"type","") == "tool"]
             except Exception as e:
                 result = f"ERROR en {agent_name}: {e}"
 
@@ -215,6 +231,8 @@ def build_planner_graph(config: OmniForgeConfig, memory=None, evaluator=None):
         return {
             "results": [f"[{agent_name}] paso {idx + 1}: {result}"],
             "plan_step": idx + 1,
+            "procedure_trace": trace,
+            "action_trace": action_trace,
         }
 
     def synthesize(state: PlannerState) -> dict:
@@ -222,6 +240,12 @@ def build_planner_graph(config: OmniForgeConfig, memory=None, evaluator=None):
         if config.agent.verbose:
             print("\n[Planner] Sintetizando respuesta final…")
 
+        unsuccessful = [r for r in state["results"] if "ERROR_SUBTASK:" in r or ": ERROR" in r]
+        if unsuccessful:
+            return {"messages": [AIMessage(content="Error: tarea no verificada.\n" + "\n".join(unsuccessful))], "status": "error"}
+        unverified = [r for r in state["results"] if "UNVERIFIED_SUBTASK:" in r]
+        if unverified:
+            return {"messages": [AIMessage(content="Resultado no verificado.\n" + "\n".join(state["results"]))], "status": "unverified"}
         # Para planes de 1 paso: usar el resultado directamente, sin llamada LLM adicional.
         # Evita que el sintetizador alucine sobre el resultado real ya capturado del agente.
         if len(state["plan"]) == 1:
@@ -261,7 +285,7 @@ def build_planner_graph(config: OmniForgeConfig, memory=None, evaluator=None):
 
         # Side-effects LLM en background (P6): extract_facts + analyze_hint.
         # Pueden tardar 2-8s con Ollama — no deben bloquear la respuesta al usuario.
-        # MemoryStore._save() usa threading.Lock: escrituras concurrentes son seguras.
+        # MemoryStore escribe notas en transacciones independientes de SQLite.
         def _bg_side_effects():
             if memory and config.memory.extract_facts:
                 try:
@@ -320,4 +344,4 @@ def build_planner_graph(config: OmniForgeConfig, memory=None, evaluator=None):
                                 {"execute_step": "execute_step", "synthesize": "synthesize"})
     graph.add_edge("synthesize", END)
 
-    return graph.compile()
+    return graph.compile(checkpointer=checkpointer)

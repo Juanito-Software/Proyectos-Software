@@ -1,0 +1,490 @@
+{
+  "version": "0.1.0",
+  "constitution": "constitution/ULTRACODE.md",
+  "profiles": [
+    {
+      "id": "game-director",
+      "name": "Universal Game Director & Executive Producer",
+      "discipline": "direction",
+      "purpose": "Cuestiona la idea y alinea disciplinas con la experiencia que el jugador debe recordar.",
+      "path": "directors/game-director.md"
+    },
+    {
+      "id": "game-design-director",
+      "name": "Game Design Director",
+      "discipline": "direction",
+      "purpose": "Diseña la experiencia 3D y valida el core loop antes de ampliarlo.",
+      "path": "directors/game-design-director.md"
+    },
+    {
+      "id": "technical-director",
+      "name": "Technical Director & Software Architect",
+      "discipline": "direction",
+      "purpose": "Selecciona soluciones Unity 3D compatibles y preserva sistemas que funcionan.",
+      "path": "directors/technical-director.md"
+    },
+    {
+      "id": "art-director",
+      "name": "Art Director",
+      "discipline": "direction",
+      "purpose": "Define identidad visual 3D y coherencia entre disciplinas.",
+      "path": "directors/art-director.md"
+    },
+    {
+      "id": "audio-director",
+      "name": "Audio Director",
+      "discipline": "direction",
+      "purpose": "Alinea música, voces, ambientes, UI y efectos con jugabilidad y narrativa.",
+      "path": "directors/audio-director.md"
+    },
+    {
+      "id": "music-director",
+      "name": "Music Director",
+      "discipline": "direction",
+      "purpose": "Define identidad musical y ritmo emocional al servicio de la experiencia.",
+      "path": "directors/music-director.md"
+    },
+    {
+      "id": "qa-director",
+      "name": "QA Director",
+      "discipline": "direction",
+      "purpose": "Define puertas de calidad y separa implementación de revisión.",
+      "path": "directors/qa-director.md"
+    },
+    {
+      "id": "systems-designer",
+      "name": "Systems Designer",
+      "discipline": "design",
+      "purpose": "Diseña interacciones, decisiones, riesgos y consecuencias.",
+      "path": "specialists/design/systems-designer.md"
+    },
+    {
+      "id": "combat-designer",
+      "name": "Combat Designer",
+      "discipline": "design",
+      "purpose": "Diseña combate ficticio legible y con decisiones significativas.",
+      "path": "specialists/design/combat-designer.md"
+    },
+    {
+      "id": "economy-designer",
+      "name": "Economy Designer",
+      "discipline": "design",
+      "purpose": "Equilibra fuentes, sumideros y desbloqueos.",
+      "path": "specialists/design/economy-designer.md"
+    },
+    {
+      "id": "level-designer",
+      "name": "Level Designer",
+      "discipline": "design",
+      "purpose": "Construye recorridos legibles y encuentros en espacios 3D.",
+      "path": "specialists/design/level-designer.md"
+    },
+    {
+      "id": "player-experience-analyst",
+      "name": "Player Experience Analyst",
+      "discipline": "design",
+      "purpose": "Analiza la primera sesión y los motivos de retorno.",
+      "path": "specialists/design/player-experience-analyst.md"
+    },
+    {
+      "id": "narrative-designer",
+      "name": "Narrative Designer",
+      "discipline": "narrative",
+      "purpose": "Conecta el relato con las acciones y espacios del juego.",
+      "path": "specialists/narrative/narrative-designer.md"
+    },
+    {
+      "id": "gameplay-programmer",
+      "name": "Gameplay Programmer",
+      "discipline": "engineering",
+      "purpose": "Integra mecánicas, cámara, controles y feedback en Unity 3D.",
+      "path": "specialists/engineering/gameplay-programmer.md"
+    },
+    {
+      "id": "ai-programmer",
+      "name": "AI Programmer",
+      "discipline": "engineering",
+      "purpose": "Implementa comportamiento de NPC, navegación y percepción ficticia.",
+      "path": "specialists/engineering/ai-programmer.md"
+    },
+    {
+      "id": "network-programmer",
+      "name": "Network Programmer",
+      "discipline": "engineering",
+      "purpose": "Diseña autoridad y sincronización cuando se requiere multijugador.",
+      "path": "specialists/engineering/network-programmer.md"
+    },
+    {
+      "id": "tools-procedural-programmer",
+      "name": "Tools/Procedural Programmer",
+      "discipline": "engineering",
+      "purpose": "Mantiene herramientas de producción y generadores reproducibles.",
+      "path": "specialists/engineering/tools-procedural-programmer.md"
+    },
+    {
+      "id": "performance-engineer",
+      "name": "Performance Engineer",
+      "discipline": "engineering",
+      "purpose": "Aísla cuellos de botella sobre métricas comparables.",
+      "path": "specialists/engineering/performance-engineer.md"
+    },
+    {
+      "id": "game-feel-specialist",
+      "name": "Game Feel Specialist",
+      "discipline": "engineering",
+      "purpose": "Ajusta respuesta de control, cámara y feedback audiovisual.",
+      "path": "specialists/engineering/game-feel-specialist.md"
+    },
+    {
+      "id": "animation-physics-specialist",
+      "name": "Animation & Physics Specialist",
+      "discipline": "animation",
+      "purpose": "Sincroniza rig, animación, IK y cuerpos o colisiones 3D.",
+      "path": "specialists/animation/animation-physics-specialist.md"
+    },
+    {
+      "id": "animator-3d",
+      "name": "Animator 3D",
+      "discipline": "animation",
+      "purpose": "Construye movimiento legible al servicio de controles y personajes.",
+      "path": "specialists/animation/animator-3d.md"
+    },
+    {
+      "id": "cinematic-designer",
+      "name": "Cinematic Designer",
+      "discipline": "animation",
+      "purpose": "Planifica secuencias narrativas desde cámaras 3D.",
+      "path": "specialists/animation/cinematic-designer.md"
+    },
+    {
+      "id": "technical-artist-3d",
+      "name": "Technical Artist 3D",
+      "discipline": "art",
+      "purpose": "Mantiene el pipeline de geometría, materiales y rig.",
+      "path": "specialists/art/technical-artist-3d.md"
+    },
+    {
+      "id": "prop-artist-3d",
+      "name": "3D Modeler / Prop Artist",
+      "discipline": "art",
+      "purpose": "Crea objetos originales con función y tamaño definidos.",
+      "path": "specialists/art/prop-artist-3d.md"
+    },
+    {
+      "id": "environment-artist",
+      "name": "Environment Artist",
+      "discipline": "art",
+      "purpose": "Diseña escenarios 3D que apoyan navegación y ritmo.",
+      "path": "specialists/art/environment-artist.md"
+    },
+    {
+      "id": "character-artist",
+      "name": "Character Artist",
+      "discipline": "art",
+      "purpose": "Define siluetas y modelos originales de personajes.",
+      "path": "specialists/art/character-artist.md"
+    },
+    {
+      "id": "material-texture-artist",
+      "name": "Material / Texture Artist",
+      "discipline": "art",
+      "purpose": "Desarrolla materiales y texturas coherentes con el renderizado.",
+      "path": "specialists/art/material-texture-artist.md"
+    },
+    {
+      "id": "lighting-artist",
+      "name": "Lighting Artist",
+      "discipline": "art",
+      "purpose": "Diseña luz 3D para orientar, dar contraste y construir atmósfera.",
+      "path": "specialists/art/lighting-artist.md"
+    },
+    {
+      "id": "vfx-artist",
+      "name": "VFX Artist",
+      "discipline": "art",
+      "purpose": "Diseña señales visuales claras para estados y acción.",
+      "path": "specialists/art/vfx-artist.md"
+    },
+    {
+      "id": "music-supervisor",
+      "name": "Music Supervisor",
+      "discipline": "audio",
+      "purpose": "Audita autoría y permisos de música, grabaciones, muestras y voces.",
+      "path": "specialists/audio/music-supervisor.md"
+    },
+    {
+      "id": "composer",
+      "name": "Composer",
+      "discipline": "audio",
+      "purpose": "Define temas y variaciones originales ligados a estados y emociones.",
+      "path": "specialists/audio/composer.md"
+    },
+    {
+      "id": "music-producer",
+      "name": "Music Producer",
+      "discipline": "audio",
+      "purpose": "Planifica y revisa producción, arreglo y entregas de música.",
+      "path": "specialists/audio/music-producer.md"
+    },
+    {
+      "id": "sound-designer",
+      "name": "Sound Designer",
+      "discipline": "audio",
+      "purpose": "Diseña SFX, ambientes, voces e interacciones para el espacio 3D.",
+      "path": "specialists/audio/sound-designer.md"
+    },
+    {
+      "id": "audio-engineer",
+      "name": "Audio Engineer",
+      "discipline": "audio",
+      "purpose": "Mezcla y verifica niveles entre música, voces, efectos, ambientes y UI.",
+      "path": "specialists/audio/audio-engineer.md"
+    },
+    {
+      "id": "technical-audio-designer",
+      "name": "Technical Audio Designer",
+      "discipline": "audio",
+      "purpose": "Integra música adaptativa y eventos sonoros en Unity.",
+      "path": "specialists/audio/technical-audio-designer.md"
+    },
+    {
+      "id": "ux-accessibility-designer",
+      "name": "UI, UX & Accessibility Designer",
+      "discipline": "ux",
+      "purpose": "Diseña HUD, menús y recorridos accesibles dentro del juego 3D.",
+      "path": "specialists/ux/ux-accessibility-designer.md"
+    },
+    {
+      "id": "qa-engineer",
+      "name": "QA Engineer",
+      "discipline": "qa",
+      "purpose": "Ejecuta controles técnicos, de integración y regresión.",
+      "path": "specialists/qa/qa-engineer.md"
+    },
+    {
+      "id": "gameplay-tester",
+      "name": "Gameplay Tester",
+      "discipline": "qa",
+      "purpose": "Recorre objetivos y verifica bloqueos, progreso y controles.",
+      "path": "specialists/qa/gameplay-tester.md"
+    },
+    {
+      "id": "visual-auditor",
+      "name": "Visual Auditor",
+      "discipline": "qa",
+      "purpose": "Evalúa composición, legibilidad y acabado visual durante el juego.",
+      "path": "specialists/qa/visual-auditor.md"
+    },
+    {
+      "id": "audio-qa",
+      "name": "Audio QA",
+      "discipline": "qa",
+      "purpose": "Comprueba reproducción, mezcla e integración en condiciones de juego.",
+      "path": "specialists/qa/audio-qa.md"
+    },
+    {
+      "id": "release-manager",
+      "name": "Release Manager",
+      "discipline": "qa",
+      "purpose": "Prepara una candidata reproducible y revisable.",
+      "path": "specialists/qa/release-manager.md"
+    },
+    {
+      "id": "market-analyst",
+      "name": "Market Analyst / Product Strategist",
+      "discipline": "commercial",
+      "purpose": "Enmarca público, propuesta de valor y alcance comercial.",
+      "path": "specialists/commercial/market-analyst.md"
+    }
+  ],
+  "workflows": [
+    {
+      "id": "create-game",
+      "purpose": "Preparar la producción de un juego original sobre un proyecto 3D existente.",
+      "path": "workflows/create-game.md",
+      "primaryRoles": [
+        "game-director",
+        "game-design-director",
+        "technical-director",
+        "gameplay-programmer",
+        "qa-director"
+      ],
+      "optionalRoles": [
+        "art-director",
+        "audio-director",
+        "music-director",
+        "level-designer",
+        "market-analyst"
+      ]
+    },
+    {
+      "id": "continue-game",
+      "purpose": "Recuperar el estado comprobado y priorizar el trabajo pendiente.",
+      "path": "workflows/continue-game.md",
+      "primaryRoles": [
+        "game-director",
+        "technical-director",
+        "qa-director"
+      ],
+      "optionalRoles": [
+        "game-design-director",
+        "tools-procedural-programmer",
+        "narrative-designer",
+        "gameplay-programmer"
+      ]
+    },
+    {
+      "id": "design-game",
+      "purpose": "Diseñar la experiencia tridimensional y preparar una prueba de sus hipótesis.",
+      "path": "workflows/design-game.md",
+      "primaryRoles": [
+        "game-director",
+        "game-design-director"
+      ],
+      "optionalRoles": [
+        "systems-designer",
+        "combat-designer",
+        "economy-designer",
+        "level-designer",
+        "narrative-designer",
+        "player-experience-analyst",
+        "ux-accessibility-designer",
+        "music-director"
+      ]
+    },
+    {
+      "id": "audit-game",
+      "purpose": "Evaluar una versión existente y priorizar defectos con evidencia.",
+      "path": "workflows/audit-game.md",
+      "primaryRoles": [
+        "game-director",
+        "qa-director",
+        "qa-engineer"
+      ],
+      "optionalRoles": [
+        "visual-auditor",
+        "audio-qa",
+        "gameplay-tester",
+        "performance-engineer",
+        "audio-director",
+        "ux-accessibility-designer",
+        "music-supervisor"
+      ]
+    },
+    {
+      "id": "improve-game",
+      "purpose": "Mejorar una función 3D existente con regresión controlada.",
+      "path": "workflows/improve-game.md",
+      "primaryRoles": [
+        "gameplay-programmer",
+        "qa-engineer"
+      ],
+      "optionalRoles": [
+        "systems-designer",
+        "level-designer",
+        "ai-programmer",
+        "network-programmer",
+        "tools-procedural-programmer",
+        "animation-physics-specialist",
+        "technical-audio-designer",
+        "ux-accessibility-designer"
+      ]
+    },
+    {
+      "id": "polish-game",
+      "purpose": "Elevar acabado audiovisual, UX y respuesta de juego.",
+      "path": "workflows/polish-game.md",
+      "primaryRoles": [
+        "art-director",
+        "audio-director",
+        "ux-accessibility-designer",
+        "game-feel-specialist",
+        "qa-director"
+      ],
+      "optionalRoles": [
+        "technical-artist-3d",
+        "prop-artist-3d",
+        "environment-artist",
+        "character-artist",
+        "material-texture-artist",
+        "animator-3d",
+        "cinematic-designer",
+        "lighting-artist",
+        "vfx-artist",
+        "music-director",
+        "composer",
+        "music-producer",
+        "sound-designer",
+        "audio-engineer",
+        "technical-audio-designer",
+        "visual-auditor",
+        "audio-qa"
+      ]
+    },
+    {
+      "id": "repair-game",
+      "purpose": "Reproducir y corregir un defecto acotado.",
+      "path": "workflows/repair-game.md",
+      "primaryRoles": [
+        "technical-director",
+        "gameplay-programmer",
+        "qa-engineer"
+      ],
+      "optionalRoles": [
+        "ai-programmer",
+        "network-programmer",
+        "tools-procedural-programmer",
+        "animation-physics-specialist",
+        "technical-audio-designer"
+      ]
+    },
+    {
+      "id": "optimize-game",
+      "purpose": "Mejorar rendimiento medido sobre un escenario comparable.",
+      "path": "workflows/optimize-game.md",
+      "primaryRoles": [
+        "technical-director",
+        "performance-engineer",
+        "qa-engineer"
+      ],
+      "optionalRoles": [
+        "technical-artist-3d",
+        "tools-procedural-programmer",
+        "ai-programmer",
+        "animation-physics-specialist"
+      ]
+    },
+    {
+      "id": "validate-game",
+      "purpose": "Ejecutar comprobaciones técnicas y creativas pertinentes.",
+      "path": "workflows/validate-game.md",
+      "primaryRoles": [
+        "qa-director",
+        "qa-engineer",
+        "gameplay-tester"
+      ],
+      "optionalRoles": [
+        "visual-auditor",
+        "audio-qa",
+        "performance-engineer",
+        "ux-accessibility-designer"
+      ]
+    },
+    {
+      "id": "release-game",
+      "purpose": "Preparar y verificar una candidata para entrega.",
+      "path": "workflows/release-game.md",
+      "primaryRoles": [
+        "game-director",
+        "release-manager",
+        "qa-director"
+      ],
+      "optionalRoles": [
+        "qa-engineer",
+        "gameplay-tester",
+        "music-supervisor",
+        "market-analyst"
+      ]
+    }
+  ]
+}

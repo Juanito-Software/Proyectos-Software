@@ -1,0 +1,1 @@
+& 'D:\Proyectos\UltraCode\.venv\Scripts\ultracode.exe' studio --project 'D:\misJuegos\Proyecto' --allow-unknown-cost

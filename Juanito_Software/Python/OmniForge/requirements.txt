@@ -1,5 +1,6 @@
 # Core
-langgraph>=0.2.0
+langgraph>=1.0,<2
+langgraph-checkpoint-sqlite>=3.2,<4
 langchain-core>=0.3.0
 
 # LLM providers — instala solo los que uses
@@ -9,11 +10,10 @@ langchain-ollama>=0.2.0          # provider por defecto (qwen3:8b local)
 # langchain-google-genai>=2.0.0  # descomenta para Gemini
 
 # Web automation
-browser-use>=0.1.0               # browser agent (requiere playwright)
-playwright>=1.40.0               # backend de browser-use
+playwright>=1.40.0               # navegador estructurado, sin un segundo LLM
 
 # Terminal / code execution
-open-interpreter>=0.3.0          # ejecución código multi-lenguaje
+# open-interpreter>=0.3.0        # opcional: ejecución avanzada multi-lenguaje
 
 # PC control — screen, mouse, keyboard
 pyautogui>=0.9.54                # ratón, teclado, capturas
@@ -22,3 +22,9 @@ pyperclip>=1.8.2                 # portapapeles (copy_to_clipboard / get_clipboa
 
 # Utilidades
 python-dotenv>=1.0.0
+
+# OCR de escritorio (requiere Tesseract instalado en el sistema)
+pytesseract>=0.3.10
+
+# Memoria semántica (búsqueda por coseno).
+numpy>=1.26

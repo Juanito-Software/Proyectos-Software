@@ -9,12 +9,17 @@ Mejoras arquitectónicas aplicadas:
   - Sequential tool node (propio): evita ejecución paralela de tools en Ollama.
 """
 from typing import Literal
+import json
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import StateGraph, END
 from langgraph.graph.message import RemoveMessage
-from langgraph.prebuilt import ToolNode
+from langchain_core.runnables import RunnableConfig
+from core.browser_contract import BROWSER_PROMPT, select_profile, verify_browser
+from core.browser_context import browser_messages, is_context_error
 
 from core.state import AgentState
+from core.learned_trace import capture_step
+from core import generalized_program
 from config import OmniForgeConfig
 
 
@@ -46,6 +51,9 @@ def _build_agent_graph(
     system_prompt: str,
     required_action_tools: frozenset | None = None,
     sequential_tools: bool = False,
+    profile: str = "general",
+    *,
+    checkpointer=None,
 ):
     """
     Constructor genérico — crea un CompiledGraph con las tools y el prompt dados.
@@ -56,6 +64,7 @@ def _build_agent_graph(
       para garantizar ejecución ordenada independientemente del provider.
     """
     from core.llm import build_llm, build_llm_list
+    agent_config = config
 
     # ── LLM principal + fallbacks (Hermes pattern) ────────────────────────────
     llm_chain = build_llm_list(config)   # [primario, fallback1, fallback2, ...]
@@ -74,32 +83,43 @@ def _build_agent_graph(
     llm_with_tools = _bind(llm)
     fallback_llms_with_tools = [_bind(fb) for fb in llm_chain[1:]]
 
-    # ── Tool node ─────────────────────────────────────────────────────────────
-    if sequential_tools:
-        # ToolNode usa asyncio.gather — ejecución paralela que rompe pc_controller.
-        # Este nodo ejecuta las tool_calls una por una en el orden indicado por el LLM.
-        _tool_map = {t.name: t for t in tools}
+    # All tool invocations are ordered and their real results reach the model.
+    _tool_map = {t.name: t for t in tools}
 
-        def tool_node(state: AgentState) -> dict:
-            last = state["messages"][-1]
-            results = []
-            for tc in (getattr(last, "tool_calls", []) or []):
-                fn = _tool_map.get(tc.get("name", ""))
-                if fn is None:
-                    content = f"ERROR: herramienta '{tc.get('name')}' no encontrada."
-                else:
-                    try:
-                        content = str(fn.invoke(tc.get("args", {})))
-                    except Exception as e:
-                        content = f"ERROR en {tc.get('name')}: {e}"
-                results.append(ToolMessage(
-                    content=content,
-                    tool_call_id=tc.get("id", ""),
-                    name=tc.get("name", ""),
-                ))
-            return {"messages": results}
-    else:
-        tool_node = ToolNode(tools)
+    def tool_node(state: AgentState, config: RunnableConfig) -> dict:
+        last = state["messages"][-1]
+        results = []
+        trace = []
+        required = state.get("procedure_required")
+        used = sum(step.get("dispatched", False) for step in state.get("action_trace", []))
+        for i, tc in enumerate(getattr(last, "tool_calls", []) or []):
+            name = tc.get("name", "")
+            fn = _tool_map.get(name)
+            dispatched = False
+            evidence = None
+            if i and profile == "browser":
+                content = "ERROR: browser actions must be requested one at a time; observe the previous result first."
+            elif required is not None and (used >= len(required) or required[used] != name):
+                content = "ERROR: la herramienta no corresponde al paso pendiente de la skill explícita."
+            elif fn is None:
+                content = f"ERROR: herramienta '{name}' no encontrada."
+            else:
+                try:
+                    args = tc.get("args", {})
+                    before = generalized_program.prepare(agent_config, name, args)
+                    dispatched = True
+                    used += 1
+                    value = fn.invoke(args, config=config)
+                    content = str(getattr(value, "content", value))
+                    evidence = generalized_program.verify(agent_config, name, args, content, before)
+                except Exception as e:
+                    content = f"ERROR en {name}: {type(e).__name__}: {e}"
+            results.append(ToolMessage(content=content, tool_call_id=tc.get("id") or f"invalid-{i}", name=name))
+            step = capture_step(name,tc.get("args",{}),content,dispatched)
+            if evidence is not None:
+                step["program_evidence"] = evidence
+            trace.append(step)
+        return {"messages": results,"action_trace":trace}
 
     system_message = SystemMessage(content=system_prompt)
 
@@ -107,7 +127,22 @@ def _build_agent_graph(
 
     def reason(state: AgentState) -> AgentState:
         nonlocal llm_with_tools
-        messages_for_llm = [system_message] + list(state["messages"])
+        required = state.get("procedure_required")
+        prior = [n for n in state.get("procedure_tools",[]) if n in _tool_map][:30]
+        prompt = system_message
+        if required is not None:
+            used = sum(step.get("dispatched", False) for step in state.get("action_trace", []))
+            remaining = required[used:]
+            instruction = ("Ejecuta únicamente los pasos pendientes de la skill explícita, en este orden: "
+                           + " → ".join(remaining)) if remaining else "La secuencia terminó. Resume el resultado."
+            prompt = SystemMessage(content=system_message.content + "\n" + instruction)
+        elif prior:
+            prompt = SystemMessage(content=system_message.content +
+                "\nPreviously confirmed tool sequence for the same task (advisory only): " +
+                " -> ".join(prior) +
+                ". Use fresh arguments from the current task; observe results, adapt and avoid repeating unsafe actions.")
+        messages_for_llm = (browser_messages(prompt, state) if profile == "browser"
+                            else [prompt] + list(state["messages"]))
 
         # Hermes pattern: proba el LLM primario y luego cada fallback en orden.
         last_err: Exception | None = None
@@ -120,6 +155,18 @@ def _build_agent_graph(
                     "last_tool_result": None,
                 }
             except Exception as e:
+                if profile == "browser" and is_context_error(e):
+                    # Retry only inference once with a smaller projection, never
+                    # repeat a browser action or restart a successful search.
+                    if config.agent.verbose:
+                        print("  [Context] Límite del modelo: reintentando con observación reducida.")
+                    try:
+                        response = attempt.invoke(browser_messages(prompt, state, tight=True))
+                        return {"messages": [response], "iteration": state["iteration"] + 1,
+                                "last_tool_result": None}
+                    except Exception as compact_error:
+                        last_err = compact_error
+                        continue
                 if "parallel_tool_calls" in str(e):
                     # Provider rechaza el param en runtime — reconstruir sin él y persistir
                     llm_with_tools = llm.bind_tools(tools)
@@ -182,85 +229,93 @@ def _build_agent_graph(
 
     def should_compress(state: AgentState) -> Literal["compress", "reason"]:
         if (
-            _COMPRESS_AFTER_MESSAGES > 0
+            profile != "browser" and _COMPRESS_AFTER_MESSAGES > 0
             and len(state["messages"]) > _COMPRESS_AFTER_MESSAGES
         ):
             return "compress"
         return "reason"
 
     def _action_tool_called(messages: list) -> bool:
-        """True si alguna tool de acción real aparece en el historial de ToolMessages."""
         if not required_action_tools:
             return True
-        for m in messages:
-            if isinstance(m, ToolMessage) and getattr(m, "name", "") in required_action_tools:
-                return True
-        return False
+        return any(isinstance(m, ToolMessage) and m.name in required_action_tools
+                   and not str(m.content).startswith("ERROR") for m in messages)
 
-    def route(state: AgentState) -> Literal["tools", "remind", "end"]:
+    def check(state: AgentState):
+        if profile == "browser":
+            return verify_browser(state["task"], state["messages"])
+        if not _action_tool_called(state["messages"]):
+            return "failed", "Falta una acción requerida que haya tenido éxito."
+        # Generic goals require dedicated validators; no claim of verified success.
+        return "unverified", "No hay un validador objetivo específico para esta tarea."
+
+    def _text(message):
+        content = getattr(message, "content", "")
+        if isinstance(content, str):
+            return content.strip()
+        if isinstance(content, list):
+            return " ".join(x if isinstance(x,str) else x.get("text","")
+                            for x in content if isinstance(x,(str,dict))).strip()
+        return ""
+
+    def route(state: AgentState) -> Literal["tools", "remind", "finish"]:
         last = state["messages"][-1]
-        if state["iteration"] >= config.agent.max_iterations:
-            return "end"
         if state["error_count"] >= config.agent.max_retries:
-            return "end"
-        if hasattr(last, "tool_calls") and last.tool_calls:
+            return "finish"
+        if getattr(last, "tool_calls", None):
             return "tools"
-
-        # Agente respondió con solo texto — verificar si le falta llamar action tools.
-        # Máximo 2 reminders para evitar bucles en tareas sin UI.
-        if not _action_tool_called(state["messages"]) and state["error_count"] < 2:
+        verdict, _ = check(state)
+        if verdict == "verified":
+            return "finish"
+        if state["iteration"] >= config.agent.max_iterations:
+            return "finish"
+        if getattr(last, "invalid_tool_calls", None) or not _text(last) or verdict == "failed":
             return "remind"
-
-        return "end"
+        return "finish"
 
     def remind(state: AgentState) -> dict:
-        """Corrige al agente cuando responde con texto sin haber completado la acción."""
-        if required_action_tools and not _action_tool_called(state["messages"]):
-            action_list = ", ".join(sorted(required_action_tools))
-            content = (
-                f"You responded with text but have NOT yet called any of the required action tools: "
-                f"{action_list}. "
-                "Setup tools (run_command, sleep_seconds, list_open_windows, take_screenshot) "
-                "do NOT complete the task — they only prepare the environment. "
-                "CRITICAL: The app is ALREADY OPEN — do NOT call run_command again, "
-                "that would open a second instance. "
-                "Go directly to step 5 (ACT): call click() to focus the text area, "
-                "then call type_text() to type, or press_key() for key presses. "
-                "Do NOT report completion without calling these tools first."
-            )
-        elif any(isinstance(m, ToolMessage) for m in state["messages"]):
-            content = (
-                "You responded with text but the task is NOT complete yet. "
-                "You MUST now call the action tools: click(), type_text(), press_key(), etc. "
-                "Proceed to step 5 (ACT) — do NOT report completion until you have performed "
-                "the actual action and verified it with read_screen_text()."
-            )
-        else:
-            content = (
-                "You wrote text but did not call any tools. "
-                "Writing text does NOT perform any action on the computer. "
-                "You MUST call a tool RIGHT NOW. Start with run_command or take_screenshot."
-            )
-        return {"messages": [HumanMessage(content=content)], "error_count": state["error_count"] + 1}
+        _, why = check(state)
+        return {"messages": [HumanMessage(content=(
+            "The task is not verified. Do not stop or repeat blind actions. "
+            f"Missing evidence: {why}. If a tool call was invalid or your answer was empty, "
+            "make one valid tool call using the available schema. Observe the actual result."
+        ))], "error_count": state["error_count"] + 1}
 
     def handle_tool_error(state: AgentState) -> AgentState:
-        messages = state["messages"]
-        error_count = state["error_count"]
-        last_content = getattr(messages[-1], "content", "") or ""
-
-        n_tools = 0
-        for msg in reversed(messages):
-            if isinstance(msg, AIMessage):
-                n_tools = len(getattr(msg, "tool_calls", []) or [])
+        batch = []
+        for msg in reversed(state["messages"]):
+            if not isinstance(msg, ToolMessage):
                 break
+            batch.append(msg)
+        failed = any(str(m.content).startswith("ERROR") for m in batch)
+        return {"last_tool_result": str(state["messages"][-1].content),
+                "error_count": state["error_count"] + 1 if failed else 0}
 
-        batch = messages[-n_tools:] if n_tools > 1 else [messages[-1]]
-        for msg in batch:
-            content = getattr(msg, "content", "") or ""
-            if isinstance(content, str) and content.startswith("ERROR"):
-                error_count += 1
+    def after_tools(state: AgentState) -> Literal["compress", "reason", "finish"]:
+        verdict, _ = check(state)
+        if (verdict == "verified" and "Reproducción verificada:" in check(state)[1]) or state["iteration"] >= config.agent.max_iterations or state["error_count"] >= config.agent.max_retries:
+            return "finish"
+        return should_compress(state)
 
-        return {"last_tool_result": last_content, "error_count": error_count}
+    def after_remind(state: AgentState) -> Literal["reason", "finish"]:
+        if state["error_count"] >= config.agent.max_retries or state["iteration"] >= config.agent.max_iterations:
+            return "finish"
+        return "reason"
+
+    def finish(state: AgentState) -> dict:
+        verdict, why = check(state)
+        last = state["messages"][-1]
+        final_text = _text(last) if isinstance(last, AIMessage) and not getattr(last, "tool_calls", None) else ""
+        if verdict == "verified":
+            return {"status": "done", "messages": [AIMessage(content=why + ("\n" + final_text if final_text else ""))]}
+        if verdict == "failed" or not final_text:
+            reason = why if verdict == "failed" else "El modelo terminó sin respuesta final válida."
+            last_error = next((str(m.content) for m in reversed(state["messages"])
+                               if isinstance(m,ToolMessage) and str(m.content).startswith("ERROR")),None)
+            if last_error:
+                reason += "\nÚltimo error de herramienta: " + last_error[:500]
+            return {"status": "error", "messages": [AIMessage(content=f"Error: {reason}")]}
+        return {"status": "unverified", "messages": [AIMessage(content=f"Resultado no verificado: {why}\n{final_text}")]}
 
     # ── Construcción del grafo ─────────────────────────────────────────────────
     graph = StateGraph(AgentState)
@@ -269,29 +324,44 @@ def _build_agent_graph(
     graph.add_node("tools", tool_node)
     graph.add_node("post_tools", handle_tool_error)
     graph.add_node("remind", remind)
+    graph.add_node("finish", finish)
 
     graph.set_entry_point("reason")
     graph.add_conditional_edges("reason", route, {
         "tools": "tools",
         "remind": "remind",
-        "end": END,
+        "finish": "finish",
     })
     graph.add_edge("tools", "post_tools")
     # Después de cada ciclo de tools: comprimir si el historial es largo
-    graph.add_conditional_edges("post_tools", should_compress, {
+    graph.add_conditional_edges("post_tools", after_tools, {
         "compress": "compress",
         "reason": "reason",
+        "finish": "finish",
     })
     graph.add_edge("compress", "reason")
-    graph.add_edge("remind", "reason")
-    return graph.compile()
+    graph.add_conditional_edges("remind", after_remind, {"reason": "reason", "finish": "finish"})
+    graph.add_edge("finish", END)
+    return graph.compile(checkpointer=checkpointer)
 
 
-def build_graph(config: OmniForgeConfig):
-    """OmniForge completo — todas las tools, usado en modo --solo."""
-    from tools import ALL_TOOLS
-    return _build_agent_graph(
-        config=config,
-        tools=ALL_TOOLS,
-        system_prompt=OMNIFORGE_PROMPT.format(max_retries=config.agent.max_retries),
-    )
+def build_graph(config: OmniForgeConfig, profile: str = "general", *, checkpointer=None):
+    """Build the focused solo graph. Mixed tasks retain broad tool access."""
+    from tools import ALL_TOOLS, BROWSER_TOOLS
+    from core.agents import REGISTRY, add_skill_tools
+    if profile == "browser":
+        tools, prompt = BROWSER_TOOLS, BROWSER_PROMPT
+    elif profile == "desktop":
+        entry = REGISTRY["pc_controller"]
+        tools, prompt = entry["tools"], entry["system_prompt"]
+    elif profile == "coder":
+        entry = REGISTRY["coder"]
+        tools, prompt = entry["tools"], entry["system_prompt"]
+    else:
+        tools = ALL_TOOLS
+        prompt = OMNIFORGE_PROMPT.format(max_retries=config.agent.max_retries) + "\nFor web actions prefer structured browser tools, not screen coordinates."
+    if profile in ("general", "coder"):
+        tools, prompt = add_skill_tools(tools, prompt, "coder")
+    return _build_agent_graph(config, tools, prompt,
+        required_action_tools=REGISTRY["pc_controller"]["required_action_tools"] if profile == "desktop" else None,
+        sequential_tools=True, profile=profile, checkpointer=checkpointer)
