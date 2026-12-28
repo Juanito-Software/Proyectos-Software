@@ -423,6 +423,22 @@ de los proyectos).
 
 ## 2026-12-28 — Fallos de CI en el PR #157
 
+- **Alertas adicionales de Dependabot.** Se actualizaron los lockfiles de
+  gym-app, TaskHub FastAPI (frontend), TaskHub Angular (backend) y
+  unified-chat-widget. Vite quedó en 8.4.6 en los tres proyectos afectados,
+  Axios en 1.23.0 en gym-app y unified-chat-widget, semver en 7.8.6 en
+  TaskHub Angular, y postcss-selector-parser en 6.1.6 en gym-app. Los cuatro
+  `npm audit` terminaron sin vulnerabilidades. Se comprobaron instalaciones
+  limpias y compilaciones de gym-app y TaskHub FastAPI. TaskHub Angular
+  compiló tras generar el cliente Prisma y pasó 162 tests locales; los otros
+  13 necesitan PostgreSQL. El widget pasó la instalación y la auditoría.
+- **Sin versión corregida publicada.** La alerta de JJWT
+  (CVE-2026-142242) abarca hasta 0.13.0 y se refiere a descompresión de JWE.
+  RadioStack usa `parseSignedClaims` para JWT firmados, sin descifrar JWE.
+  Pillow (GHSA-rr9w-vmjp-9cg9) afecta hasta 13.0.0 y su aviso no publica
+  versión corregida. El proyecto FPS-AI-Toolkit fija 13.0.0 y no usa
+  `ImageMath` en su código. Ambas alertas quedan abiertas para revisarlas
+  cuando haya una versión corregida.
 - **TaskHub_React.** La auditoría se detenía en el servidor antes de revisar
   el cliente. Se actualizaron los tres `package-lock.json` sin cambiar los
   manifiestos ni los umbrales de CI. Vite pasó a 8.4.6 en servidor y cliente,
