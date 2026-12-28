@@ -84,7 +84,6 @@ y, cuando aplica, una carpeta `docs/` con notas y documentación adicional.
 | `Radio_Python` | Radio por software |
 | `Reproductor_Python` | Reproductor multimedia |
 | `Simulaciones/` | Simulaciones: juego de la vida de Conway, Fibonacci |
-| `SpotifyDownloader` | Descarga de audio |
 | `SpringlessEasyBatcher` | Versión gratuita en Python del motor de batching (no comercial) |
 | `StreamTools/` | Utilidades para streamers: `BackCount`, `ClipsGeneration`, `VODsGeneration` |
 | `FastApi/TaskHub` | Gestor de tareas estilo Kanban (backend FastAPI con JWT + frontend React). 55 tests con pytest sobre SQLite en memoria, en CI |
@@ -143,7 +142,7 @@ cumplir):
 | TaskHub_Angular (backend) | 175 | Vitest; 13 sobre PostgreSQL real que aplican la migración de Prisma y comprueban restricciones, cascadas y el filtro de visibilidad |
 | TaskHub_Angular (frontend) | 103 | Vitest sobre el constructor de Angular |
 | TaskHub (FastAPI) | 55 | pytest sobre SQLite en memoria |
-| OmniForge | 115 | pytest sin LLM ni red: parsing de planes, evaluador, memoria, skills, providers, filesystem |
+| OmniForge | 293 | pytest con modelos simulados, incluidos checkpoints, cola, recuperación, SQLite FTS5, flujos y scheduler |
 | GPTDevTeam | 81 | pytest sobre `GPTDevTeam_v2.0.py` (AST, sandbox, validadores, memoria) sin Ollama; el 82.º es de entorno Windows y en el CI de Linux se salta |
 | gym-app | 41 | PHPUnit sobre SQLite en memoria |
 | motorIndexado | 35 | cargo con la feature `api` activada: unitarios en `tokenizer`, `index` y `search`, y tests de integración para el crawler sobre archivos reales, la CLI (el binario) y el router HTTP |

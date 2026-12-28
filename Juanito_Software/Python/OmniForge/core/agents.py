@@ -35,19 +35,12 @@ Rules:
     },
 
     "researcher": {
-        "description": "Busca información en la web, navega URLs, extrae contenido de páginas.",
+        "description": "Navegación web estructurada, búsqueda en formularios, lectura de páginas y reproducción verificada en Chrome.",
         "tools": BROWSER_TOOLS,
-        "system_prompt": """You are ResearchAgent, specialized in web research.
-Available tools: web_search, browse_url, extract_page_content.
-
-Rules:
-- For factual questions: search first, then extract from the most relevant result.
-- Return structured, concise findings — not raw page dumps.
-- Always cite the source URL for information you find.
-- When done, stop calling tools and return a clean research summary.
-""",
+        "profile": "browser",
+        "sequential_tools": True,
+        "system_prompt": "",  # Uses the shared BROWSER_PROMPT in build_agent.
     },
-
     "pc_controller": {
         "description": "Controla la pantalla: hace capturas, clica, escribe, pulsa teclas, arrastra, hace scroll. También puede lanzar aplicaciones con run_command. Es el ÚNICO agente con describe_screen (descripción IA visual) y find_element. Usar siempre que se pida describe_screen, visión IA, o entender visualmente la pantalla.",
         "required_action_tools": frozenset({
@@ -116,13 +109,9 @@ Critical rules:
     5. sleep_seconds(3)      ← wait for page to load
     6. get_current_url()     ← verify the URL actually changed
   Never type URLs character by character in Chrome.
-- SEARCHING on a website — navigate to the search URL directly (never click search bars):
-  Common patterns (replace TERM, spaces → +):
-    * YouTube:   https://www.youtube.com/results?search_query=TERM
-    * Google:    https://www.google.com/search?q=TERM
-    * Bing:      https://www.bing.com/search?q=TERM
-    * Amazon ES: https://www.amazon.es/s?k=TERM
-    * Wikipedia: https://es.wikipedia.org/w/index.php?search=TERM
+- SEARCHING on a website: if the user requests the actual search field, focus the visible field,
+  type the requested text, submit it and verify results. Never replace the requested interaction
+  with a direct search-results URL. Prefer the researcher/browser agent for structured web tasks.
 - To type in a plain text field (Notepad, forms): click the field, sleep_seconds(0.3), then type_text.
 - VISION TOOLS — orden de prioridad OBLIGATORIO (de más rápido a más lento):
   NIVEL 1 — Siempre intentar primero (OCR, instantáneo, sin LLM):
@@ -180,6 +169,16 @@ def _build_skills_section(skill_tools: list) -> str:
     return "\n".join(lines)
 
 
+def add_skill_tools(base_tools, system_prompt, agent_name):
+    """Añade los plugins del agente y los describe en su prompt."""
+    from core.skills import load_skills, merge_skills
+
+    tools = merge_skills(base_tools, load_skills(), agent_name)
+    base_names = {tool.name for tool in base_tools}
+    system_prompt += _build_skills_section([tool for tool in tools if tool.name not in base_names])
+    return tools, system_prompt
+
+
 def build_agent(name: str, config):
     """
     Construye y devuelve un CompiledGraph para el agente nombrado.
@@ -188,8 +187,6 @@ def build_agent(name: str, config):
     para que el agente las descubra y use de forma autónoma.
     """
     from core.graph import _build_agent_graph
-    from core.skills import load_skills, merge_skills
-    from langchain_core.tools import BaseTool
 
     if name not in REGISTRY:
         raise ValueError(
@@ -197,23 +194,17 @@ def build_agent(name: str, config):
         )
 
     entry = REGISTRY[name]
-    base_tools: list = entry["tools"]
-    skill_map = load_skills()
-    all_tools = merge_skills(base_tools, skill_map, name)
-
-    # Las skills son las tools que no estaban en el set base
-    base_names = {t.name for t in base_tools}
-    skill_tools = [t for t in all_tools if t.name not in base_names]
+    all_tools = entry["tools"]
 
     # Inyectar rutas reales del sistema — evita que el LLM genere <username> como literal
-    system_prompt = entry["system_prompt"]
+    from core.browser_contract import BROWSER_PROMPT
+    system_prompt = BROWSER_PROMPT if name == "researcher" else entry["system_prompt"]
     if name in ("coder", "pc_controller"):
         system_prompt = system_prompt.rstrip() + "\n" + _build_system_paths_section()
 
     # Inyectar descripción de skills en el system prompt para descubrimiento autónomo
-    skills_section = _build_skills_section(skill_tools)
-    if skills_section:
-        system_prompt = system_prompt.rstrip() + "\n" + skills_section
+    if name != "researcher":
+        all_tools, system_prompt = add_skill_tools(all_tools, system_prompt, name)
 
     return _build_agent_graph(
         config=config,
@@ -221,4 +212,5 @@ def build_agent(name: str, config):
         system_prompt=system_prompt,
         required_action_tools=entry.get("required_action_tools"),
         sequential_tools=entry.get("sequential_tools", False),
+        profile=entry.get("profile", name),
     )

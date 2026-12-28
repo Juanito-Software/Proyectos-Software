@@ -166,3 +166,47 @@ class TestRepeticionDeEscritura:
 
         assert not errores
         assert len(memoria) == 20
+
+
+def test_migracion_fts_conserva_json_y_encuentra_una_tarea_anterior(tmp_path):
+    ruta = tmp_path / "memory.json"
+    original = json.dumps([
+        {"id": "1", "timestamp": "2026-01-01", "task": "Inventario de cámaras",
+         "result": "Listado validado", "agents_used": ["coder"]},
+        {"id": "2", "timestamp": "2026-01-02", "task": "Actualizar facturas",
+         "result": "Facturas al día", "agents_used": []},
+    ])
+    ruta.write_text(original, encoding="utf-8")
+    memoria = MemoryStore(path=str(ruta), n_recent=1)
+    assert "Inventario de cámaras" in memoria.get_context('camaras" : *')
+    assert "Actualizar facturas" not in memoria.get_context("cámaras")
+    assert ruta.read_text(encoding="utf-8") == original
+    assert (tmp_path / "memory.db").is_file()
+    assert len(MemoryStore(path=str(ruta))) == 2
+
+
+def test_nomic_reutiliza_vectores_migrados_y_fts_funciona_si_ollama_falla(tmp_path, monkeypatch):
+    ruta = tmp_path / "memory.json"
+    ruta.write_text(json.dumps([
+        {"id": "a", "timestamp": "2026-01-01", "task": "Gatos", "result": "A", "agents_used": []},
+        {"id": "b", "timestamp": "2026-01-02", "task": "Aves", "result": "B", "agents_used": []},
+    ]), encoding="utf-8")
+    (tmp_path / "memory.embeddings.json").write_text(
+        json.dumps({"a": [1, 0], "b": [0, 1]}), encoding="utf-8",
+    )
+    memoria = MemoryStore(path=str(ruta), n_recent=1, semantic_threshold=1)
+    consultas = []
+
+    def embedding(text):
+        consultas.append(text)
+        return [1, 0]
+
+    monkeypatch.setattr(memoria, "_embed", embedding)
+    assert "Gatos" in memoria.get_context("Felinos")
+    assert consultas == ["Felinos"]
+
+    def ollama_caido(text):
+        raise OSError("Ollama no disponible")
+
+    monkeypatch.setattr(memoria, "_embed", ollama_caido)
+    assert "Gatos" in memoria.get_context("gatos")

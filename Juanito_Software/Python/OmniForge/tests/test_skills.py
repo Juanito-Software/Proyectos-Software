@@ -136,3 +136,24 @@ class TestMergeSkills:
         skills = {"*": [self._FakeTool("comun")], "coder": [self._FakeTool("x")]}
         fusionado = merge_skills(base, skills, "pc_controller")
         assert {t.name for t in fusionado} == {"comun"}
+
+
+def test_solo_carga_los_plugins_zip_en_los_perfiles_general_y_coder(monkeypatch):
+    from config import CONFIG
+    from core import llm
+    from core.graph import build_graph
+
+    registrados = []
+
+    class Modelo:
+        def bind_tools(self, tools, **kwargs):
+            registrados.append({tool.name for tool in tools})
+            return self
+
+    monkeypatch.setattr(llm, "build_llm_list", lambda config: [Modelo()])
+    for perfil in ("general", "coder", "desktop", "browser"):
+        build_graph(CONFIG, profile=perfil)
+
+    zip_tools = {"compress_to_zip", "extract_archive"}
+    assert all(zip_tools <= names for names in registrados[:2])
+    assert all(zip_tools.isdisjoint(names) for names in registrados[2:])

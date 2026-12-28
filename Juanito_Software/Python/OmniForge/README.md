@@ -4,7 +4,9 @@ Agente IA autónomo que controla un PC completo: ejecuta código, navega la web 
 
 OmniForge funciona en dos modos:
 - **Planner multi-agente (por defecto)**: un orquestador descompone la tarea en pasos y los reparte entre agentes especializados (`coder`, `researcher`, `pc_controller`).
-- **Agente único (`--solo`)**: un solo agente con las 29 herramientas a su disposición.
+- **Agente único (`--solo`)**: un solo agente con herramientas seleccionadas según el perfil de tarea (web, escritorio, código o general).
+
+Las próximas entregas del proyecto se registran en el [roadmap de OmniForge](../../../MAINTENANCE.md#omniforge-siguientes-entregas).
 
 ---
 
@@ -18,10 +20,11 @@ OmniForge funciona en dos modos:
 6. [Arquitectura](#arquitectura)
 7. [Skills (plugins de herramientas)](#skills-plugins-de-herramientas)
 8. [Memoria persistente](#memoria-persistente)
-9. [Cambiar de modelo LLM](#cambiar-de-modelo-llm)
-10. [Añadir herramientas propias](#añadir-herramientas-propias)
-11. [Tests](#tests)
-12. [Solución de problemas](#solución-de-problemas)
+9. [Cola, recuperación y scheduler](#cola-recuperación-y-scheduler)
+10. [Cambiar de modelo LLM](#cambiar-de-modelo-llm)
+11. [Añadir herramientas propias](#añadir-herramientas-propias)
+12. [Tests](#tests)
+13. [Solución de problemas](#solución-de-problemas)
 
 ---
 
@@ -90,7 +93,7 @@ Todos los parámetros del agente viven en `config.py`, agrupados por sección en
 | `vision` | `model` | `"llava:7b"` | Modelo de visión (Ollama) |
 | `evaluator` | `enabled` | `True` | Registra cada tarea en `evaluations/evaluations.jsonl` |
 | `logging` | `enabled` | `True` | Escribe logs JSONL en `logs/` |
-| `memory` | `enabled` | `True` | Persiste tareas, hechos y hints en `memory/memory.json` |
+| `memory` | `enabled` | `True` | Persiste tareas, hechos y sugerencias en `memory/memory.db` |
 | `memory` | `max_entries` | `1000` | Máximo de tareas en el historial |
 | `memory` | `semantic_threshold` | `500` | Usar búsqueda semántica a partir de este nº de tareas |
 
@@ -157,7 +160,7 @@ Con `screen.failsafe = True` (por defecto), mueve el ratón rápidamente a la **
 
 ## Herramientas disponibles
 
-El agente dispone de **29 herramientas** repartidas en 5 módulos. Las llama automáticamente según la tarea — no tienes que invocarlas tú.
+El agente dispone de **35 herramientas** repartidas en 5 módulos. Las llama automáticamente según la tarea — no tienes que invocarlas tú.
 
 ### Sistema de archivos (`tools/filesystem.py`)
 
@@ -181,11 +184,21 @@ El agente dispone de **29 herramientas** repartidas en 5 módulos. Las llama aut
 
 | Herramienta | Descripción |
 |---|---|
-| `browse_url(url, task)` | Navega a una URL y ejecuta una acción en lenguaje natural |
-| `web_search(query)` | Busca en Google y devuelve los 5 primeros resultados |
-| `extract_page_content(url)` | Extrae todo el texto de una página web |
+| `browser_open(url)` | Abre una sesión propia de Chrome |
+| `browser_navigate(url)` | Navega a una URL conocida |
+| `browser_snapshot(query="", offset=0)` | Observa DOM, URL y referencias de elementos |
+| `browser_click(ref)` | Interactúa con el elemento observado |
+| `browser_type(ref, text)` | Rellena el campo y lee su valor |
+| `browser_press_key(ref, key)` | Envía una tecla al elemento |
+| `browser_wait(milliseconds)` | Espera de forma acotada |
+| `browser_media_status()` | Comprueba si avanza la reproducción |
+| `browser_close()` | Cierra la sesión propia |
 
-El navegador es controlado por [Browser Use](https://github.com/browser-use/browser-use) con Playwright. Para verlo en acción pon `CONFIG.tools.browser_headless = False`.
+Playwright controla Chrome directamente, sin Browser Use ni otro LLM. Tanto el perfil web de `--solo` como el agente `researcher` usan estas herramientas. Para pruebas de interacción se escribe en el buscador y se comprueba la URL de resultados; la navegación directa no sustituye ese paso. El navegador utiliza un perfil independiente y se cierra al finalizar salvo que se mantenga la CLI interactiva o se use `--keep-browser-open` (en este caso se espera Enter). Para otros Chromium, configurar `CONFIG.tools.browser_channel` o `browser_executable_path`.
+
+Las observaciones del navegador se filtran y paginan mediante `browser_snapshot(query="...", offset=0)`. El grafo conserva las evidencias originales y solo envía al modelo el objetivo, el progreso resumido y las dos últimas interacciones completas. Si Ollama rechaza el contexto, reintenta únicamente la inferencia con una observación aún menor. `CONFIG.llm.num_ctx` (8192 por defecto) controla la ventana de contexto, independientemente de `max_tokens`; se puede reducir a 4096 si los recursos de la máquina lo requieren.
+
+La validación automática cubre búsqueda en formulario y reproducción observable, incluida la selección del primer vídeo reconocido. Otros objetivos sin validador específico se marcan `unverified`, no como éxito. Se trata de una primera implementación, no de un validador universal.
 
 ### Control de pantalla (`tools/screen.py`)
 
@@ -316,18 +329,58 @@ Incluidas de serie:
 
 `SKILL_METADATA` (opcional) en cada archivo restringe a qué agentes se añade: `{"agents": ["coder", "pc_controller"]}`; omitirlo = todos los agentes.
 
+El modo `--solo` carga los plugins asignados a `coder` y los comunes en sus perfiles general y de código. Puedes pedir `compress_to_zip` y `extract_archive` tanto en modo solo como en el planificador.
+
+Para ver los comandos de las skills aprendidas y activas, ejecuta `python main.py --listar-skills`. Después puedes pegar `/CopiarArchivo entrada.txt copia.txt` en la sesión interactiva o pasar el comando como una tarea a la CLI. OmniForge también reconoce pedidos naturales como «Haz una copia de entrada.txt como copia.txt». Consulta las reglas de selección y más ejemplos en [Skills procedurales](SKILLS_PROCEDURALES.md#selección-semántica-y-comandos).
+
 ---
 
 ## Memoria persistente
 
-`MemoryStore` guarda en `memory/memory.json`:
+`MemoryStore` guarda en `memory/memory.db`:
 - **Tareas completadas** (hasta `max_entries`), con timestamp, resultado y agentes usados.
 - **Hechos durables** del usuario/sistema (rutas, apps instaladas, preferencias).
 - **Hints de planificación** generados por el evaluador.
 
-La recuperación es adaptativa: con pocas tareas inyecta las `n_recent` últimas en orden cronológico; al superar `semantic_threshold` usa similitud coseno con `nomic-embed-text` (requiere `ollama pull nomic-embed-text`). Si Ollama no responde, cae a cronológico.
+La búsqueda usa FTS5 sobre la tarea y su resultado. Al superar `semantic_threshold`, prioriza la similitud coseno con `nomic-embed-text` (requiere `ollama pull nomic-embed-text`). Si Ollama no responde, usa FTS5. Cuando la búsqueda no encuentra coincidencias, recupera las últimas `n_recent` tareas.
+
+La primera apertura importa en una transacción las tareas, los hechos, las sugerencias y los vectores disponibles en `memory.json` y `memory.embeddings.json`. Ambos JSON se conservan como respaldo. Para volver a la versión anterior, conserva esos archivos y una copia de `memory.db` con OmniForge detenido. La versión anterior leerá el respaldo JSON con los datos anteriores a la migración.
 
 `core/evaluator.py` registra cada tarea en `evaluations/evaluations.jsonl` (fallo, eficiencia, agentes) y cada `analyze_every` tareas analiza los patrones para generar un hint de mejora que se inyecta en el siguiente `plan()`.
+
+## Cola, recuperación y scheduler
+
+El modo solo y el planificador guardan checkpoints de LangGraph en `memory/agent_checkpoints.db`. Cada invocación del grafo imprime un identificador. Los checkpoints incluyen mensajes y resultados de herramientas. Los flujos deterministas registran sus operaciones en el diario de workflows.
+
+```powershell
+python main.py --encolar "Prepara un resumen de los informes" --solo
+python main.py --trabajar-cola
+python main.py --listar-tareas
+python main.py --ver-tarea ID
+python main.py --ver-checkpoint ID
+python main.py --ver-ejecucion ID
+python main.py --cancelar-tarea ID
+```
+
+La cola conserva el directorio desde el que se encoló la tarea. El trabajador elige primero la prioridad más alta y conserva el orden de entrada entre tareas con la misma prioridad. `--cancelar-tarea` descarta trabajos pendientes o en revisión. `--ver-tarea` muestra el resultado del trabajo y distingue un resultado verificado de uno sin verificar.
+
+Al arrancar de nuevo el trabajador, reconcilia los trabajos activos. Si el checkpoint tiene un resultado final, lo recupera. Si quedó pendiente una inferencia previa a cualquier acción externa, continúa desde ese checkpoint. Los pasos con efectos inciertos quedan en `review`. En un flujo determinista, `--ver-ejecucion` muestra qué pasos están verificados, pendientes o inciertos. Comprueba los efectos antes de repetir una tarea en revisión.
+
+```powershell
+python main.py --programar "Consulta los procesos en ejecución" --en "2027-01-15T09:00:00+01:00" --cada 86400 --prioridad 10 --solo
+python main.py --scheduler
+python main.py --listar-programaciones
+python main.py --ver-programacion ID
+python main.py --pausar-programacion ID
+python main.py --reanudar-programacion ID
+python main.py --cancelar-programacion ID
+```
+
+Omite `--cada` para una sola ejecución. El scheduler guarda las fechas en UTC y encola los trabajos al vencer. Si pierde varios intervalos mientras está detenido, consolida el retraso en la última ocurrencia vencida. Una programación recurrente espera si tiene una tarea pendiente, activa o en revisión. Pausar o cancelar una programación afecta a futuras ocurrencias. Los trabajos ya encolados se gestionan por su propio ID.
+
+`--scheduler` mantiene activo el proceso que comprueba vencimientos y trabaja la cola. `--tick-scheduler` solo encola las ocurrencias vencidas. Para ejecución desatendida, se puede iniciar `main.py --scheduler` con el Programador de tareas de Windows usando el Python del entorno virtual. Las programaciones y los trabajos se conservan al cerrar el proceso.
+
+Consulta la sintaxis de condiciones, colecciones y procedimientos observados en [Skills procedurales](SKILLS_PROCEDURALES.md#flujos-estructurados-y-programas-observados).
 
 ---
 
@@ -443,7 +496,7 @@ Ejecuta:
 pytest
 ```
 
-Los tests cubren la lógica pura del núcleo (parsing de planes, evaluador, memoria, skills, providers, filesystem) **sin** tocar LLM, pantalla, navegador ni red. Actualmente la suite tiene **115 tests**.
+La ejecución estándar verifica el núcleo, los checkpoints, la cola, la recuperación, la memoria, los flujos y el scheduler con modelos simulados. Las dos pruebas de navegador son optativas (`OMNIFORGE_BROWSER_TEST=1`).
 
 ---
 
@@ -460,7 +513,7 @@ python -m pip install -r requirements.txt
 
 Pyautogui no puede interactuar con ventanas elevadas (UAC, Task Manager) sin permisos de administrador. Ejecuta el terminal como administrador si necesitas controlar esas ventanas.
 
-### `browser_use` no encuentra el navegador
+### Playwright no encuentra el navegador
 
 Instala los binarios de Playwright:
 ```bash

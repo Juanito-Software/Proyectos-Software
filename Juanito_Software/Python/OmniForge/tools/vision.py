@@ -327,7 +327,17 @@ def find_element(description: str) -> str:
             "Then one short sentence describing what you found. "
             "If the element is not visible, respond: NOT FOUND: <reason>"
         )
-        return _call_vision_llm(path, prompt)
+        result = _call_vision_llm(path, prompt)
+        import re
+        if not isinstance(result, str) or "NOT FOUND" in result.upper():
+            return "ERROR find_element: elemento no localizado; no utilizar coordenadas."
+        match = re.search(r"^\s*COORDINATES:\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)", result)
+        if not match:
+            return "ERROR find_element: formato de coordenadas inválido; no hacer clic."
+        x, y = map(int, match.groups())
+        if not (0 <= x < w and 0 <= y < h):
+            return "ERROR find_element: coordenadas fuera de pantalla."
+        return result
     except Exception as e:
         return f"ERROR find_element: {e}"
 

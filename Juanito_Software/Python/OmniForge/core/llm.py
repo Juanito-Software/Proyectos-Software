@@ -50,13 +50,27 @@ def build_llm(config: OmniForgeConfig) -> BaseChatModel:
 
     if provider == "ollama":
         from langchain_ollama import ChatOllama
-        return ChatOllama(
-            model=config.llm.model,
-            base_url=config.llm.base_url,
-            temperature=config.llm.temperature,
-            num_predict=config.llm.max_tokens,
-            think=False,  # desactiva thinking en qwen3 → misma velocidad que 7b, mejor instrucción
-        )
+        # Do not silently pass unknown Pydantic fields: installed versions
+        # expose different options. Keep using the existing ChatOllama client.
+        fields=getattr(ChatOllama,"model_fields",{})
+        kwargs=dict(model=config.llm.model,base_url=config.llm.base_url,
+                    temperature=config.llm.temperature,num_predict=config.llm.max_tokens,
+                    num_ctx=config.llm.num_ctx)
+        if "reasoning" in fields:
+            kwargs["reasoning"]=config.llm.reasoning
+        elif "think" in fields:
+            kwargs["think"]=config.llm.reasoning
+        elif config.llm.reasoning:
+            raise ValueError("La versión instalada de ChatOllama no admite configurar thinking.")
+        if config.llm.keep_alive is not None:
+            if "keep_alive" not in fields:
+                raise ValueError("La versión instalada de ChatOllama no admite keep_alive.")
+            kwargs["keep_alive"]=config.llm.keep_alive
+        if config.llm.request_timeout is not None:
+            if "client_kwargs" not in fields:
+                raise ValueError("La versión instalada de ChatOllama no admite configurar el timeout del cliente.")
+            kwargs["client_kwargs"]={"timeout":config.llm.request_timeout}
+        return ChatOllama(**kwargs)
 
     if provider == "anthropic":
         try:

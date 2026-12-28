@@ -8,13 +8,21 @@ Uso:
   python main.py --solo                # Modo interactivo (agente único)
 """
 import os
+import sqlite3
 import sys
 import time
+from contextlib import chdir, nullcontext
+from uuid import uuid4
 from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from config import CONFIG
 
+# Configurar la salida de consola para admitir Unicode.
+for stream in (sys.stdout, sys.stderr):
+    if hasattr(stream, "reconfigure"):
+        stream.reconfigure(encoding="utf-8", errors="replace")
 
 def _init_memory():
     if not CONFIG.memory.enabled:
@@ -50,14 +58,15 @@ def _init_logger():
     return logger
 
 
-def _init_graph(solo: bool, memory, evaluator):
-    """Construye el grafo una sola vez — es stateless, se reutiliza entre tareas."""
+def _init_graph(solo: bool, memory, evaluator, profile="general", *, checkpointer=None):
+    """Construye un grafo reutilizable. Cada tarea tiene su propio hilo."""
     if solo:
         from core.graph import build_graph
-        return build_graph(CONFIG)
+        return build_graph(CONFIG, profile=profile, checkpointer=checkpointer)
     else:
         from core.planner import build_planner_graph
-        return build_planner_graph(CONFIG, memory=memory, evaluator=evaluator)
+        return build_planner_graph(CONFIG, memory=memory, evaluator=evaluator,
+                                   checkpointer=checkpointer)
 
 
 def _build_planner_initial_state(task: str) -> dict:
@@ -92,11 +101,23 @@ def _build_agent_initial_state(task: str, memory=None) -> dict:
     }
 
 
-def run(task: str, *, solo: bool, graph, memory, evaluator, logger) -> str:
+def run(task: str, *, solo: bool, graph, memory, evaluator, logger, skill_policy="auto",
+        execution_id=None) -> str:
+    response, _ = _run_task(task, solo=solo, graph=graph, memory=memory, logger=logger,
+                            skill_policy=skill_policy, execution_id=execution_id)
+    return response
+
+
+def _run_task(task, *, solo, graph, memory, logger, skill_policy, execution_id=None,
+              resume=False):
     """
     Ejecuta una tarea y devuelve la respuesta final.
     Recibe los objetos ya inicializados — no los crea internamente.
     """
+    from core.procedures import handle_admin_task
+    admin = None if resume else handle_admin_task(CONFIG,task)
+    if admin is not None:
+        return admin, "error" if admin.startswith("Error:") else "done"
     mode = "solo" if solo else "planner"
 
     if logger:
@@ -105,7 +126,7 @@ def run(task: str, *, solo: bool, graph, memory, evaluator, logger) -> str:
     if CONFIG.agent.verbose:
         print(f"\n[OmniForge] Tarea ({mode}): {task}\n{'─' * 60}")
 
-    initial_state = (
+    initial_state = None if resume else (
         _build_agent_initial_state(task, memory)
         if solo
         else _build_planner_initial_state(task)
@@ -113,31 +134,41 @@ def run(task: str, *, solo: bool, graph, memory, evaluator, logger) -> str:
 
     callbacks = [logger] if logger else []
     t0 = time.monotonic()
-    final_state = graph.invoke(initial_state, config=RunnableConfig(callbacks=callbacks))
+    try:
+        from core.procedures import run_with_skills
+        runtime = RunnableConfig(callbacks=callbacks, recursion_limit=4 * CONFIG.agent.max_iterations + 10)
+
+        def force_skill(steps, request):
+            state = _build_agent_initial_state(request, memory) if solo else _build_planner_initial_state(request)
+            initial_state.update(state, procedure_tools=steps, procedure_required=steps)
+
+        def invoke_graph():
+            if isinstance(getattr(graph, "checkpointer", None), BaseCheckpointSaver):
+                thread_id = execution_id or uuid4().hex
+                print(f"[Checkpoint] {thread_id}", flush=True)
+                return graph.invoke(
+                    initial_state, config={**runtime, "configurable": {"thread_id": thread_id}},
+                    durability="sync",
+                )
+            return graph.invoke(initial_state, config=runtime)
+
+        final_state = invoke_graph() if resume else run_with_skills(
+            task, mode, invoke_graph, CONFIG, runtime, skill_policy,
+            guide=lambda steps: initial_state.update(procedure_tools=steps), execution_id=execution_id,
+            force_guide=force_skill,
+        )
+    except Exception as exc:
+        from langchain_core.messages import AIMessage
+        final_state = {"status": "error", "messages": [AIMessage(content=f"Error: {type(exc).__name__}: {exc}")]}
     elapsed_ms = int((time.monotonic() - t0) * 1000)
 
-    msgs = final_state.get("messages", [])
-    if not msgs:
-        response = "Error: el agente no produjo respuesta."
-    else:
-        last_message = msgs[-1]
-        response = getattr(last_message, "content", str(last_message)) or ""
-
+    response, final_status = _response(final_state)
     if logger:
-        logger.session_end(response, elapsed_ms)
+        logger.session_end(response, elapsed_ms, status=final_status)
 
     if memory:
-        # Solo guardar tareas exitosas — evita contaminar el historial con fallos.
-        # En modo solo: éxito si la respuesta no es un mensaje de error.
-        # En modo planner: éxito si synthesize() no marcó status="error".
-        # Errores de tool puntuales (wrong_agent, tool_errors) son recuperables:
-        # el agente completó la tarea aunque con tropiezos — vale la pena recordarlo.
-        final_status = final_state.get("status", "done")
-        task_succeeded = (
-            not response.startswith("Error:")
-            if solo
-            else final_status == "done"
-        )
+        # Only an explicitly verified execution may enter successful memory.
+        task_succeeded = final_status == "done" and not response.startswith("Error:")
         if task_succeeded:
             agents_used = (
                 ["solo"] if solo
@@ -152,10 +183,211 @@ def run(task: str, *, solo: bool, graph, memory, evaluator, logger) -> str:
     if CONFIG.agent.verbose:
         print(f"\n{'─' * 60}")
 
-    return response
+    return response, final_status
 
 
-def interactive(solo: bool = False):
+def _response(state):
+    messages = state.get("messages", [])
+    if not messages:
+        return "Error: el agente no produjo respuesta.", "error"
+    last_message = messages[-1]
+    response = getattr(last_message, "content", str(last_message))
+    if not isinstance(response, str) or not response.strip():
+        return "Error: el agente terminó sin respuesta final válida.", "error"
+    return response, state.get("status") or "unverified"
+
+
+def _reconcile_job(saver, job, get_graph):
+    """Reconcilia un resultado final o determina si puede continuar la inferencia."""
+    runtime = {"configurable": {"thread_id": job.id}}
+    checkpoint = saver.get_tuple(runtime)
+    if checkpoint is None:
+        from core.run_journal import journal_for
+
+        journal = journal_for(CONFIG)
+        if journal.contains(job.id):
+            entry = journal.inspect(job.id)
+            if entry["state"] == "completed":
+                verified = len(entry["steps"])
+                return f"Flujo verificado: {verified} pasos registrados en el diario.", "done"
+            if entry["state"] == "running":
+                journal.finish(job.id, "interrupted", "WorkerRestart")
+            return f"Flujo interrumpido o fallido. Revisa los pasos del diario {job.id}.", "review"
+        return "No hay checkpoint del agente. Comprueba los efectos y el diario de skills.", "review"
+    values = checkpoint.checkpoint["channel_values"]
+    if values.get("status") in ("done", "error", "unverified"):
+        return _response(values)
+
+    state = get_graph(job).get_state(runtime)
+    if state.values.get("status") in ("done", "error", "unverified") and not state.next:
+        return _response(state.values)
+    safe_nodes = {"reason", "compress", "remind"} if job.solo else {"plan"}
+    if (state.next and set(state.next) <= safe_nodes
+            and not any(step.get("dispatched") for step in state.values.get("action_trace", []))):
+        return None
+    return "Paso incierto: " + (", ".join(state.next) or "desconocido") + ". Comprueba sus efectos.", "review"
+
+
+def work_queue(queue, *, limit=None):
+    """Consume trabajos por prioridad y orden de llegada."""
+    from core.agent_checkpoints import open_checkpoints
+    from core.browser_contract import select_profile
+    from tools.browser import close_browser_session
+
+    processed = 0
+    memory = _init_memory()
+    evaluator = _init_evaluator()
+    logger = _init_logger()
+    graphs = {}
+    with queue.worker(), open_checkpoints(CONFIG) as saver:
+        def get_graph(job):
+            profile = select_profile(job.task) if job.solo else "general"
+            key = job.solo, profile
+            if key not in graphs:
+                graphs[key] = _init_graph(job.solo, memory, evaluator, profile, checkpointer=saver)
+            return graphs[key]
+
+        def process(job, recover=False):
+            try:
+                try:
+                    with chdir(job.workspace) if job.workspace else nullcontext():
+                        result = _reconcile_job(saver, job, get_graph) if recover else None
+                        if result is None:
+                            result = _run_task(
+                                job.task, solo=job.solo, graph=get_graph(job), memory=memory, logger=logger,
+                                skill_policy=job.skill_policy, execution_id=job.id, resume=recover,
+                            )
+                        response, outcome = result
+                except Exception as exc:
+                    response = f"Error: {type(exc).__name__}: {exc}"
+                    outcome = "review" if recover else "error"
+                state = {"error": "failed", "review": "review"}.get(outcome, "completed")
+                queue.finish(job.id, state, response, outcome)
+            finally:
+                close_browser_session()
+
+        for job in queue.running():
+            process(job, recover=True)
+            processed += 1
+        while (limit is None or processed < limit) and (job := queue.claim()) is not None:
+            process(job)
+            processed += 1
+    return processed
+
+
+def _queue_command(args):
+    import argparse
+    import json
+
+    from core.task_queue import queue_for
+
+    parser = argparse.ArgumentParser(description="Cola persistente de OmniForge")
+    commands = parser.add_mutually_exclusive_group(required=True)
+    commands.add_argument("--encolar", metavar="TAREA", nargs="+")
+    commands.add_argument("--trabajar-cola", action="store_true")
+    commands.add_argument("--listar-tareas", action="store_true")
+    commands.add_argument("--ver-tarea", metavar="ID")
+    commands.add_argument("--cancelar-tarea", metavar="ID")
+    parser.add_argument("--solo", action="store_true")
+    parser.add_argument("--prioridad", type=int)
+    skills = parser.add_mutually_exclusive_group()
+    skills.add_argument("--sin-skills", action="store_const", const="off", dest="policy")
+    skills.add_argument("--validar-skill", action="store_const", const="validate", dest="policy")
+    options = parser.parse_args(args)
+    if not options.encolar and (options.solo or options.policy or options.prioridad is not None):
+        parser.error("--solo, --prioridad y las opciones de skills requieren --encolar.")
+
+    queue = queue_for(CONFIG)
+    if options.encolar:
+        print(queue.enqueue(" ".join(options.encolar), solo=options.solo,
+                            skill_policy=options.policy or "auto", priority=options.prioridad or 0))
+    elif options.trabajar_cola:
+        print(f"Tareas procesadas: {work_queue(queue)}")
+    elif options.listar_tareas:
+        print(json.dumps(queue.recent(), ensure_ascii=False, indent=2))
+    elif options.ver_tarea:
+        print(json.dumps(queue.inspect(options.ver_tarea), ensure_ascii=False, indent=2))
+    else:
+        print(queue.cancel(options.cancelar_tarea))
+
+
+def _scheduler_command(args):
+    import argparse
+    import json
+    from datetime import datetime
+
+    from core.scheduler import Scheduler
+    from core.task_queue import WorkerBusy, queue_for
+
+    parser = argparse.ArgumentParser(description="Programaciones persistentes de OmniForge")
+    commands = parser.add_mutually_exclusive_group(required=True)
+    commands.add_argument("--programar", metavar="TAREA", nargs="+")
+    commands.add_argument("--listar-programaciones", action="store_true")
+    commands.add_argument("--ver-programacion", metavar="ID")
+    commands.add_argument("--pausar-programacion", metavar="ID")
+    commands.add_argument("--reanudar-programacion", metavar="ID")
+    commands.add_argument("--cancelar-programacion", metavar="ID")
+    commands.add_argument("--tick-scheduler", action="store_true")
+    commands.add_argument("--scheduler", action="store_true")
+    parser.add_argument("--en", metavar="FECHA_ISO")
+    parser.add_argument("--cada", type=int, metavar="SEGUNDOS")
+    parser.add_argument("--prioridad", type=int)
+    parser.add_argument("--solo", action="store_true")
+    skills = parser.add_mutually_exclusive_group()
+    skills.add_argument("--sin-skills", action="store_const", const="off", dest="policy")
+    skills.add_argument("--validar-skill", action="store_const", const="validate", dest="policy")
+    options = parser.parse_args(args)
+    if options.programar and not options.en:
+        parser.error("--programar requiere --en con fecha y zona horaria.")
+    if not options.programar and (options.solo or options.policy or
+                                  any(value is not None for value in (options.en, options.cada, options.prioridad))):
+        parser.error("--en, --cada, --prioridad, --solo y las opciones de skills requieren --programar.")
+
+    queue = queue_for(CONFIG)
+    scheduler = Scheduler(queue)
+    if options.programar:
+        schedule_id = scheduler.create(
+            " ".join(options.programar), datetime.fromisoformat(options.en), interval=options.cada,
+            solo=options.solo, skill_policy=options.policy or "auto", priority=options.prioridad or 0,
+        )
+        print(schedule_id)
+    elif options.listar_programaciones:
+        print(json.dumps(scheduler.recent(), ensure_ascii=False, indent=2))
+    elif options.ver_programacion:
+        print(json.dumps(scheduler.inspect(options.ver_programacion), ensure_ascii=False, indent=2))
+    elif options.tick_scheduler:
+        print(json.dumps(scheduler.tick()))
+    elif options.scheduler:
+        try:
+            while True:
+                for job_id in scheduler.tick():
+                    print(f"[Programación] Tarea encolada {job_id}", flush=True)
+                try:
+                    if work_queue(queue, limit=1):
+                        continue
+                except WorkerBusy:
+                    pass
+                time.sleep(5)
+        except KeyboardInterrupt:
+            print("\nScheduler detenido.")
+    else:
+        key, state = next((key, state) for key, state in (
+            (options.pausar_programacion, "paused"),
+            (options.reanudar_programacion, "active"),
+            (options.cancelar_programacion, "cancelled"),
+        ) if key)
+        scheduler.change(key, state)
+        print(state)
+
+
+def interactive(solo: bool = False, skill_policy="auto"):
+    from core.agent_checkpoints import open_checkpoints
+
+    with open_checkpoints(CONFIG) as saver:
+        _interactive(solo, skill_policy, saver)
+
+
+def _interactive(solo, skill_policy, saver):
     """
     Bucle interactivo — escribe 'exit' para salir.
     Memory, evaluator, logger y graph se inicializan UNA sola vez.
@@ -166,7 +398,8 @@ def interactive(solo: bool = False):
     memory = _init_memory()
     evaluator = _init_evaluator()
     logger = _init_logger()
-    graph = _init_graph(solo, memory, evaluator)
+    graph = _init_graph(False, memory, evaluator, checkpointer=saver) if not solo else None
+    graphs = {}
 
     # Registrar skill names en el logger para que las identifique en consola
     if logger:
@@ -189,30 +422,130 @@ def interactive(solo: bool = False):
         if not task:
             continue
 
+        from core.procedures import handle_admin_task
+        admin = handle_admin_task(CONFIG,task)
+        if admin is not None:
+            print(admin)
+            continue
+        if solo:
+            from core.browser_contract import select_profile
+            profile = select_profile(task)
+            if profile not in graphs:
+                graphs[profile] = _init_graph(True, memory, evaluator, profile, checkpointer=saver)
+            graph = graphs[profile]
         result = run(task, solo=solo, graph=graph, memory=memory,
-                     evaluator=evaluator, logger=logger)
+                     evaluator=evaluator, logger=logger, skill_policy=skill_policy)
         print(f"\nRespuesta:\n{result}\n")
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     args = sys.argv[1:]
+    if args and args[0] in ("--programar", "--listar-programaciones", "--ver-programacion",
+                            "--pausar-programacion", "--reanudar-programacion",
+                            "--cancelar-programacion", "--tick-scheduler", "--scheduler"):
+        try:
+            _scheduler_command(args)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            sys.exit(str(exc))
+        sys.exit(0)
+    if args and args[0] in ("--encolar", "--trabajar-cola", "--listar-tareas",
+                            "--ver-tarea", "--cancelar-tarea"):
+        try:
+            _queue_command(args)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            sys.exit(str(exc))
+        sys.exit(0)
     solo = "--solo" in args
-    task_parts = [a for a in args if a != "--solo"]
+    keep_browser = "--keep-browser-open" in args
+    for option in ("--ver-skill","--confirmar-skill","--eliminar-skill","--renombrar-skill"):
+        if option in args:
+            from core.procedures import inspect_skill, confirm_skill, delete_skill, rename_skill
+            command = {"--ver-skill":inspect_skill, "--confirmar-skill":confirm_skill,
+                       "--eliminar-skill":delete_skill, "--renombrar-skill":rename_skill}[option]
+            argc = 3 if option=="--renombrar-skill" else 2
+            if len(args)!=argc or args[0]!=option:
+                sys.exit(f"Uso: python main.py {option} IDENTIFICADOR" + (" NOMBRE" if argc==3 else ""))
+            try:
+                command(CONFIG,*args[1:])
+            except (ValueError,OSError,sqlite3.Error) as exc:
+                sys.exit(str(exc))
+            sys.exit(0)
+    if "--diagnostico-ollama" in args:
+        if args!=["--diagnostico-ollama"]:
+            sys.exit("Uso: python main.py --diagnostico-ollama")
+        from core.ollama_diagnostics import report
+        sys.exit(report(CONFIG))
+    if "--ver-checkpoint" in args:
+        from core.agent_checkpoints import inspect_checkpoint
+        if len(args) != 2 or args[0] != "--ver-checkpoint":
+            sys.exit("Uso: python main.py --ver-checkpoint ID")
+        try:
+            inspect_checkpoint(CONFIG, args[1])
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            sys.exit(str(exc))
+        sys.exit(0)
+    if "--listar-ejecuciones" in args or "--ver-ejecucion" in args:
+        from core.run_journal import list_runs, inspect_run
+        try:
+            if args==["--listar-ejecuciones"]:
+                list_runs(CONFIG)
+            elif len(args)==2 and args[0]=="--ver-ejecucion":
+                inspect_run(CONFIG,args[1])
+            else:
+                sys.exit("Uso: python main.py --listar-ejecuciones o --ver-ejecucion ID")
+        except (ValueError,OSError,sqlite3.Error) as exc:
+            sys.exit(str(exc))
+        sys.exit(0)
+    if "--listar-skills" in args:
+        from core.procedures import list_skills
+        list_skills(CONFIG)
+        sys.exit(0)
+    if "--sin-skills" in args and "--validar-skill" in args:
+        sys.exit("Elige --sin-skills o --validar-skill.")
+    skill_policy = ("off" if "--sin-skills" in args else
+                    "validate" if "--validar-skill" in args else "auto")
+    task_parts = [a for a in args if a not in ("--solo", "--keep-browser-open",
+                                               "--sin-skills", "--validar-skill")]
 
     if task_parts:
         task = " ".join(task_parts)
+        from core.procedures import handle_admin_task
+        admin = handle_admin_task(CONFIG,task)
+        if admin is not None:
+            print(admin)
+            sys.exit(1 if admin.startswith("Error:") else 0)
         memory = _init_memory()
         evaluator = _init_evaluator()
         logger = _init_logger()
-        graph = _init_graph(solo, memory, evaluator)
+        from core.browser_contract import select_profile
+        from core.agent_checkpoints import open_checkpoints
         if logger:
             from core.skills import load_skills
             skill_map = load_skills()
             if skill_map:
                 skill_names = {t.name for tools in skill_map.values() for t in tools}
                 logger.register_skills(skill_names)
-        result = run(task, solo=solo, graph=graph, memory=memory,
-                     evaluator=evaluator, logger=logger)
+        with open_checkpoints(CONFIG) as saver:
+            graph = _init_graph(solo, memory, evaluator, select_profile(task) if solo else "general",
+                                checkpointer=saver)
+            result = run(task, solo=solo, graph=graph, memory=memory,
+                         evaluator=evaluator, logger=logger, skill_policy=skill_policy)
         print(result)
+        from tools.browser import browser_session_active, close_browser_session
+        if browser_session_active():
+            try:
+                if keep_browser:
+                    input("Navegador abierto. Pulsa Enter para cerrarlo y salir...")
+            except (EOFError, KeyboardInterrupt):
+                pass
+            finally:
+                close_browser_session()
     else:
-        interactive(solo=solo)
+        try:
+            interactive(solo=solo, skill_policy=skill_policy)
+        finally:
+            from tools.browser import close_browser_session
+            close_browser_session()

@@ -32,3 +32,9 @@ class TestBuildLlm:
         lista = build_llm_list(config)
         assert len(lista) == 2
         assert [l.__class__.__name__ for l in lista] == ["ChatOllama", "ChatOllama"]
+
+def test_ollama_context_is_configurable():
+    config = OmniForgeConfig()
+    config.llm.num_ctx = 8192
+    llm = build_llm(config)
+    assert llm.num_ctx == 8192

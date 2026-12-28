@@ -4,7 +4,7 @@ LangGraph es el ÚNICO responsable de mutar estos estados.
 """
 from operator import add
 from typing import Annotated, Optional
-from typing_extensions import TypedDict
+from typing_extensions import TypedDict, NotRequired
 from langgraph.graph.message import add_messages
 
 
@@ -16,9 +16,16 @@ class AgentState(TypedDict):
     task: str
     status: Optional[str]
     error_count: int
+    action_trace: Annotated[list[dict], add]
+    procedure_tools: NotRequired[list[str]]
+    procedure_required: NotRequired[list[str]]
 
 
 class PlannerState(TypedDict):
+    procedure_trace: NotRequired[list]
+    action_trace: Annotated[list[dict], add]
+    procedure_tools: NotRequired[list[str]]
+    procedure_required: NotRequired[list[str]]
     """Estado del Planner (raíz del árbol de agentes)."""
     messages: Annotated[list, add_messages]     # respuesta final al usuario
     task: str                                   # tarea original — inmutable

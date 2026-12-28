@@ -4,7 +4,9 @@
 # que la cadena de imports (config, core.*, tools.*, main) carga de verdad.
 pytest
 langchain-core>=0.3.0
-langgraph>=0.2.0
+langgraph>=1.0,<2
+langgraph-checkpoint-sqlite>=3.2,<4
 langchain-ollama>=0.2.0
 python-dotenv
 typing-extensions
+numpy>=1.26

@@ -163,6 +163,11 @@ Convención de estados:
 
 ## OmniForge y GPTDevTeam (Bloque F)
 
+- [x] **OmniForge: roadmap de persistencia y automatización.** Checkpoints de
+  LangGraph, cola y reconciliación, memoria SQLite con FTS5 y Nomic, flujos
+  estructurados, generalización de trazas verificables y scheduler persistente.
+  _Fuente: roadmap maestro de OmniForge, sesión 2026-12-28 (rama MejorasOmniForge2)._
+
 - [x] **OmniForge.** Documentación reescrita (arquitectura real: planner
   multi-agente, `--solo`, 29 tools en 5 módulos, memoria, evaluador, skills,
   visión) y suite pytest de **115 tests** (planner, evaluador, memoria, skills,
@@ -182,6 +187,94 @@ Convención de estados:
   de los tests es de entorno Windows y se descuenta por saltado. _Bloque F.
   Fuente: 2026-09-11 (noche) y 2026-09-18. Resuelto 2026-09-20 (rama
   `BloqueF`)._
+
+### OmniForge: siguientes entregas
+
+_Revisión comparativa del 2026-12-28 basada en el código de OmniForge y su
+roadmap maestro. Se consultaron las fuentes oficiales de [OpenClaw](https://github.com/openclaw/openclaw)
+y [Hermes Agent](https://github.com/NousResearch/hermes-agent)._
+
+La cola y el scheduler de OmniForge ya tienen persistencia y deduplicación.
+Los checkpoints recuperan el estado de LangGraph, la memoria indexa tareas
+completadas y el catálogo permite invocar skills activas por intención o por
+nombre. El siguiente orden amplía esas capacidades y concreta las fases
+de autonomía operativa, autorización y control remoto del roadmap original.
+
+1. [ ] **Política común de herramientas y aprobaciones.** Aplicar una política
+   externa al modelo antes de despachar llamadas del grafo, flujos y plugins.
+   Definir perfiles por proyecto, rutas autorizadas y permisos de red, terminal
+   y escritorio. Las aprobaciones sensibles quedan ligadas a una acción y a sus
+   argumentos exactos, con expiración y auditoría. Evaluar aislamiento de
+   procesos para Windows. **Aceptación.** Una ruta o acción denegada se bloquea
+   por todas las entradas. Cambiar los argumentos invalida la aprobación.
+   [Aprobaciones de OpenClaw](https://docs.openclaw.ai/tools/exec-approvals)
+   · [Aislamiento de OpenClaw](https://docs.openclaw.ai/sandboxing)
+
+2. [ ] **Supervisar tareas activas y programaciones.** Añadir latido del
+   trabajador, plazo total por tarea, cancelación cooperativa y seguimiento
+   del árbol de procesos. Persistir historial y eventos de finalización para
+   que fallo de entrega y fallo de ejecución tengan estados distintos.
+   Añadir calendario con zona horaria sobre el scheduler existente.
+   **Aceptación.** Una tarea colgada se detecta y el trabajador sigue atendiendo
+   la cola. Tras un reinicio, un aviso pendiente se puede volver a intentar
+   sin reejecutar la tarea. Los efectos inciertos quedan en revisión.
+   [Automatizaciones de OpenClaw](https://docs.openclaw.ai/automation/cron-jobs/how-it-works)
+   · [Entrega de resultados](https://docs.openclaw.ai/automation/cron-jobs/delivery)
+   · [Cron de Hermes Agent](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/reference/cli-commands.md#hermes-cron)
+
+3. [ ] **Reversión de cambios de archivos.** Guardar una versión previa
+   acotada para las escrituras y eliminaciones autorizadas. Asociarla al ID de
+   tarea y ofrecer vista previa, comparación y restauración bajo aprobación.
+   **Aceptación.** El usuario puede recuperar un archivo concreto. Si lo
+   modificó después de la actuación de OmniForge, se detecta el conflicto
+   antes de restaurar. La operación conserva el historial Git del usuario.
+   [Checkpoints y rollback de Hermes Agent](https://hermesagent.com/docs/user-guide/checkpoints-and-rollback)
+
+4. [ ] **Sesiones y perfiles por proyecto.** Conservar una conversación
+   reanudable con su directorio, modelo, política y skills. Indexar sus
+   mensajes con FTS5 y separar el acceso a la memoria por proyecto. Añadir
+   exportación y retención configurables. **Aceptación.** Una sesión se puede
+   buscar y continuar tras reiniciar. Dos proyectos de prueba mantienen
+   separados sus mensajes, preferencias y skills privadas.
+   [Almacenamiento de sesiones de Hermes Agent](https://hermesagent.com/docs/developer-guide/session-storage)
+   · [CLI de Hermes Agent](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/reference/cli-commands.md#global-entrypoint)
+
+5. [ ] **Skills portables y revisables.** Añadir importación y exportación
+   local de un paquete con SKILL.md, procedencia, versión, requisitos, perfil
+   y opción de invocación solo manual. Importar como candidata y pasar la
+   validación de OmniForge antes de activarla. Los archivos adjuntos al paquete
+   se tratan como datos hasta su revisión. **Aceptación.** Exportar e importar
+   una skill de copia en un segundo perfil conserva el comando y los tipos de
+   parámetros. Las credenciales y los valores usados en ejemplos permanecen
+   fuera del paquete.
+   [Skills de OpenClaw](https://docs.openclaw.ai/tools/skills)
+   · [Skills de Hermes Agent](https://hermesagent.com/docs/guides/work-with-skills)
+
+6. [ ] **Cliente MCP con herramientas permitidas por servidor.** Empezar
+   con un servidor local de solo lectura y un contrato de salida verificable.
+   Aplicar la política común, tiempos límite y permisos de cada perfil a todo
+   adaptador MCP. Configurar secretos por referencia.
+   **Aceptación.** Un conector de prueba consulta el recurso autorizado, queda
+   disponible en solo y planificador, y su desconexión deja utilizable el
+   resto del catálogo. Los permisos de nuevas herramientas se conceden
+   explícitamente.
+   [MCP de Hermes Agent](https://hermesagent.com/docs/user-guide/features/mcp)
+   · [Política de herramientas de OpenClaw](https://docs.openclaw.ai/gateway/config-tools/tool-policy)
+
+7. [ ] **Gateway local para CLI y control remoto.** Exponer salud, cola,
+   estado, cancelación y resultados en la interfaz local autenticada. Hacer que
+   CLI y futuro adaptador de WhatsApp usen la misma API y política. Asociar
+   mensajes a remitentes y usar claves de idempotencia al encolar.
+   **Aceptación.** Un cliente autorizado consulta y cancela por ID. Repetir
+   la misma solicitud crea una sola tarea. Perder la conexión del cliente
+   conserva los trabajos y permite consultar su estado al reconectar.
+   [Arquitectura de OpenClaw](https://docs.openclaw.ai/architecture)
+   · [Control de acceso de canales](https://docs.openclaw.ai/gateway/config-channels/shared-policies)
+   · [Mensajería de Hermes Agent](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/user-guide/messaging/index.md)
+
+El orden prioriza autorización y recuperación antes de ampliar el acceso
+externo. Sigue vigente el alcance local-first en Windows, la validación
+de efectos y la exclusión de cambios autónomos en el núcleo de OmniForge.
 
 ## Stack tecnológico y hoja de ruta de aprendizaje
 
@@ -327,6 +420,60 @@ de los proyectos).
   equivaldría a señalar los commits anteriores al arreglo.
 
 ---
+
+## 2026-12-28 — Fallos de CI en el PR #157
+
+- **Alertas adicionales de Dependabot.** Se actualizaron los lockfiles de
+  gym-app, TaskHub FastAPI (frontend), TaskHub Angular (backend) y
+  unified-chat-widget. Vite quedó en 8.4.6 en los tres proyectos afectados,
+  Axios en 1.23.0 en gym-app y unified-chat-widget, semver en 7.8.6 en
+  TaskHub Angular, y postcss-selector-parser en 6.1.6 en gym-app. Los cuatro
+  `npm audit` terminaron sin vulnerabilidades. Se comprobaron instalaciones
+  limpias y compilaciones de gym-app y TaskHub FastAPI. TaskHub Angular
+  compiló tras generar el cliente Prisma y pasó 162 tests locales; los otros
+  13 necesitan PostgreSQL. El widget pasó la instalación y la auditoría.
+- **Sin versión corregida publicada.** La alerta de JJWT
+  (CVE-2026-142242) abarca hasta 0.13.0 y se refiere a descompresión de JWE.
+  RadioStack usa `parseSignedClaims` para JWT firmados, sin descifrar JWE.
+  Pillow (GHSA-rr9w-vmjp-9cg9) afecta hasta 13.0.0 y su aviso no publica
+  versión corregida. El proyecto FPS-AI-Toolkit fija 13.0.0 y no usa
+  `ImageMath` en su código. Ambas alertas quedan abiertas para revisarlas
+  cuando haya una versión corregida.
+- **TaskHub_React.** La auditoría se detenía en el servidor antes de revisar
+  el cliente. Se actualizaron los tres `package-lock.json` sin cambiar los
+  manifiestos ni los umbrales de CI. Vite pasó a 8.4.6 en servidor y cliente,
+  `semver` a 7.8.6 en ambos y a 6.3.2 en la raíz, y `parse5` a 8.1.1 en el
+  cliente. Avisos GHSA-p4f5-76q4-ffq7, GHSA-rfgr-cjwv-66j6 y GHSA-wp8c-jm64-5g84.
+  Se verificaron las auditorías, una instalación limpia con Node 22.24,
+  lint, tipos, pruebas unitarias con cobertura y compilación de producción.
+- **MisServidores WEB (Rust).** Con una cola de capacidad cero, el primer
+  cliente podía ser rechazado antes de que el trabajador empezara a recibir.
+  Se reprodujo el fallo retrasando el arranque en una copia de prueba.
+  La prueba de saturación usa una plaza y tres clientes, exige un cierre
+  real por saturación y comprueba que la primera petición termina con 200.
+  Se verificó la suite completa y se repitió el caso con arranque retrasado.
+  Se conserva el comportamiento del servidor.
+
+---
+
+## 2026-12-28 — OmniForge: ejecución persistente y flujos
+
+La CLI conserva el estado de los grafos en SQLite. El trabajador de la cola
+reconcilia los resultados finales, reanuda inferencias seguras y deja en
+revisión los efectos inciertos. Los flujos de la cola comparten su ID con el
+diario de ejecución. Las programaciones registran sus ocurrencias en la misma
+transacción que encola los trabajos.
+
+La memoria migra los JSON y vectores existentes conservando los archivos de
+origen. FTS5 cubre la búsqueda textual y Nomic la semántica. Los flujos JSON
+admiten condiciones, colecciones y bucles acotados. Las trazas verificables de
+archivos producen programas parametrizados candidatos a validación.
+
+El modo solo carga los plugins del agente de código en los perfiles general y de código. Las skills ZIP del almacén se pueden reutilizar en ambos modos.
+
+El selector usa los metadatos de las skills activas y Nomic para las coincidencias semánticas. Los comandos por nombre permiten elegir una skill explícita y comprobar su secuencia. La copia de texto admite la petición natural y el comando /copiar-archivo.
+
+Las instrucciones operativas y de reversión están en el README del proyecto.
 
 ## 2026-12-14 — Importación CSV, validación CUDA y mantenimiento del repositorio
 
