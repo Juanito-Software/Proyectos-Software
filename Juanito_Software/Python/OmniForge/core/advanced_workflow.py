@@ -6,6 +6,7 @@ import re
 
 from core import direct_skills
 from core.skill_engine import Adapter, BoundProgram, ProgramError, REGISTRY, StepOutput, _text_output
+from core.tool_policy import authorize
 
 PREFIX = r"^\s*flujo\s+json\s*:\s*"
 MAX_ITEMS = 8
@@ -175,7 +176,9 @@ def validate(config, bound, stored):
             if "tool" in step and _adapter(step["tool"]).domain == "filesystem":
                 ref = step["arguments"]["name"]
                 if "param" in ref:
-                    direct_skills._safe_target(config, bound.values[ref["param"]])
+                    name = bound.values[ref["param"]]
+                    authorize(config, step["tool"], {"name": name}, "flujo", preflight=True)
+                    direct_skills._safe_target(config, name)
             for child in _blocks(step):
                 check_names(child)
 
@@ -206,6 +209,7 @@ def execute(config, bound, stored, callbacks, journal, run_id):
                     raise ValueError("Consulta vacía, demasiado larga o con caracteres de control.")
                 if kind == "text":
                     _text_output(args[arg])
+            authorize(config, tool, args, "flujo")
             if journal:
                 journal.begin_dynamic_step(run_id, index, tool)
             run = adapter.run_data or adapter.run

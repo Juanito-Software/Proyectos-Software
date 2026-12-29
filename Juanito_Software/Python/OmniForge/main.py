@@ -115,6 +115,12 @@ def _run_task(task, *, solo, graph, memory, logger, skill_policy, execution_id=N
     Recibe los objetos ya inicializados — no los crea internamente.
     """
     from core.procedures import handle_admin_task
+    from core.skill_intents import admin_request
+    from core.task_control import before_effect, check_cancelled
+
+    check_cancelled()
+    if not resume and admin_request(task):
+        before_effect()
     admin = None if resume else handle_admin_task(CONFIG,task)
     if admin is not None:
         return admin, "error" if admin.startswith("Error:") else "done"
@@ -197,6 +203,32 @@ def _response(state):
     return response, state.get("status") or "unverified"
 
 
+def _checkpoint_result(checkpoint):
+    if checkpoint is not None:
+        values = checkpoint.checkpoint["channel_values"]
+        if values.get("status") in ("done", "error", "unverified"):
+            return _response(values)
+    return None
+
+
+def _finished_workflow(entry):
+    if entry["state"] == "completed":
+        return f"Flujo verificado: {len(entry['steps'])} pasos registrados en el diario.", "done"
+    return None
+
+
+def _read_finished_job(job):
+    from core.agent_checkpoints import open_checkpoints
+    from core.run_journal import journal_for
+
+    with open_checkpoints(CONFIG) as saver:
+        checkpoint = saver.get_tuple({"configurable": {"thread_id": job.id}})
+    if checkpoint is not None:
+        return _checkpoint_result(checkpoint)
+    journal = journal_for(CONFIG)
+    return _finished_workflow(journal.inspect(job.id)) if journal.contains(job.id) else None
+
+
 def _reconcile_job(saver, job, get_graph):
     """Reconcilia un resultado final o determina si puede continuar la inferencia."""
     runtime = {"configurable": {"thread_id": job.id}}
@@ -207,16 +239,16 @@ def _reconcile_job(saver, job, get_graph):
         journal = journal_for(CONFIG)
         if journal.contains(job.id):
             entry = journal.inspect(job.id)
-            if entry["state"] == "completed":
-                verified = len(entry["steps"])
-                return f"Flujo verificado: {verified} pasos registrados en el diario.", "done"
+            finished = _finished_workflow(entry)
+            if finished:
+                return finished
             if entry["state"] == "running":
                 journal.finish(job.id, "interrupted", "WorkerRestart")
             return f"Flujo interrumpido o fallido. Revisa los pasos del diario {job.id}.", "review"
         return "No hay checkpoint del agente. Comprueba los efectos y el diario de skills.", "review"
-    values = checkpoint.checkpoint["channel_values"]
-    if values.get("status") in ("done", "error", "unverified"):
-        return _response(values)
+    finished = _checkpoint_result(checkpoint)
+    if finished:
+        return finished
 
     state = get_graph(job).get_state(runtime)
     if state.values.get("status") in ("done", "error", "unverified") and not state.next:
@@ -228,50 +260,74 @@ def _reconcile_job(saver, job, get_graph):
     return "Paso incierto: " + (", ".join(state.next) or "desconocido") + ". Comprueba sus efectos.", "review"
 
 
-def work_queue(queue, *, limit=None):
-    """Consume trabajos por prioridad y orden de llegada."""
+def _execute_queued_job(job, recover):
+    """Ejecuta un trabajo dentro de su proceso y devuelve su resultado."""
     from core.agent_checkpoints import open_checkpoints
     from core.browser_contract import select_profile
+    from core.task_control import check_cancelled
     from tools.browser import close_browser_session
 
+    try:
+        check_cancelled()
+        memory, evaluator, logger = _init_memory(), _init_evaluator(), _init_logger()
+        with open_checkpoints(CONFIG) as saver, chdir(job.workspace) if job.workspace else nullcontext():
+            graph = None
+
+            def get_graph(job):
+                nonlocal graph
+                if graph is None:
+                    profile = select_profile(job.task) if job.solo else "general"
+                    graph = _init_graph(job.solo, memory, evaluator, profile, checkpointer=saver)
+                return graph
+
+            result = _reconcile_job(saver, job, get_graph) if recover else None
+            if result is not None:
+                return result
+            return _run_task(job.task, solo=job.solo, graph=get_graph(job), memory=memory, logger=logger,
+                             skill_policy=job.skill_policy, execution_id=job.id, resume=recover)
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}", "review" if recover else "error"
+    finally:
+        close_browser_session()
+
+
+def work_queue(queue, *, limit=None, execute=_execute_queued_job, supervised=True):
+    """Consume trabajos y reintenta los avisos pendientes al arrancar."""
+    from core.task_notices import deliver
+    from core.task_supervision import supervise
+
     processed = 0
-    memory = _init_memory()
-    evaluator = _init_evaluator()
-    logger = _init_logger()
-    graphs = {}
-    with queue.worker(), open_checkpoints(CONFIG) as saver:
-        def get_graph(job):
-            profile = select_profile(job.task) if job.solo else "general"
-            key = job.solo, profile
-            if key not in graphs:
-                graphs[key] = _init_graph(job.solo, memory, evaluator, profile, checkpointer=saver)
-            return graphs[key]
+    with queue.worker():
+        queue.heartbeat("idle")
 
         def process(job, recover=False):
-            try:
-                try:
-                    with chdir(job.workspace) if job.workspace else nullcontext():
-                        result = _reconcile_job(saver, job, get_graph) if recover else None
-                        if result is None:
-                            result = _run_task(
-                                job.task, solo=job.solo, graph=get_graph(job), memory=memory, logger=logger,
-                                skill_policy=job.skill_policy, execution_id=job.id, resume=recover,
-                            )
-                        response, outcome = result
-                except Exception as exc:
-                    response = f"Error: {type(exc).__name__}: {exc}"
-                    outcome = "review" if recover else "error"
+            finished = _read_finished_job(job) if recover and supervised else None
+            if finished:
+                response, outcome = finished
+                state = "failed" if outcome == "error" else "completed"
+            elif supervised:
+                state, response, outcome = supervise(queue, job, CONFIG, execute, recover=recover)
+            else:
+                response, outcome = execute(job, recover)
                 state = {"error": "failed", "review": "review"}.get(outcome, "completed")
-                queue.finish(job.id, state, response, outcome)
-            finally:
-                close_browser_session()
+            if state == "review":
+                from core.run_journal import journal_for
 
-        for job in queue.running():
-            process(job, recover=True)
-            processed += 1
-        while (limit is None or processed < limit) and (job := queue.claim()) is not None:
-            process(job)
-            processed += 1
+                journal_for(CONFIG).interrupt_if_running(job.id, outcome)
+            queue.finish(job.id, state, response, outcome)
+            queue.heartbeat("idle")
+            deliver(queue)
+
+        try:
+            deliver(queue)
+            for job in queue.running():
+                process(job, recover=True)
+                processed += 1
+            while (limit is None or processed < limit) and (job := queue.claim()) is not None:
+                process(job)
+                processed += 1
+        finally:
+            queue.heartbeat("stopped")
     return processed
 
 
@@ -279,7 +335,8 @@ def _queue_command(args):
     import argparse
     import json
 
-    from core.task_queue import queue_for
+    from core.task_notices import deliver, list_notices
+    from core.task_queue import DEFAULT_TIMEOUT, queue_for
 
     parser = argparse.ArgumentParser(description="Cola persistente de OmniForge")
     commands = parser.add_mutually_exclusive_group(required=True)
@@ -288,25 +345,37 @@ def _queue_command(args):
     commands.add_argument("--listar-tareas", action="store_true")
     commands.add_argument("--ver-tarea", metavar="ID")
     commands.add_argument("--cancelar-tarea", metavar="ID")
+    commands.add_argument("--estado-trabajador", action="store_true")
+    commands.add_argument("--listar-avisos", action="store_true")
+    commands.add_argument("--entregar-avisos", action="store_true")
     parser.add_argument("--solo", action="store_true")
     parser.add_argument("--prioridad", type=int)
+    parser.add_argument("--plazo", type=int, metavar="SEGUNDOS")
     skills = parser.add_mutually_exclusive_group()
     skills.add_argument("--sin-skills", action="store_const", const="off", dest="policy")
     skills.add_argument("--validar-skill", action="store_const", const="validate", dest="policy")
     options = parser.parse_args(args)
-    if not options.encolar and (options.solo or options.policy or options.prioridad is not None):
-        parser.error("--solo, --prioridad y las opciones de skills requieren --encolar.")
+    if not options.encolar and (options.solo or options.policy or
+                                any(value is not None for value in (options.prioridad, options.plazo))):
+        parser.error("--solo, --prioridad, --plazo y las opciones de skills requieren --encolar.")
 
     queue = queue_for(CONFIG)
     if options.encolar:
         print(queue.enqueue(" ".join(options.encolar), solo=options.solo,
-                            skill_policy=options.policy or "auto", priority=options.prioridad or 0))
+                            skill_policy=options.policy or "auto", priority=options.prioridad or 0,
+                            timeout_seconds=DEFAULT_TIMEOUT if options.plazo is None else options.plazo))
     elif options.trabajar_cola:
         print(f"Tareas procesadas: {work_queue(queue)}")
     elif options.listar_tareas:
         print(json.dumps(queue.recent(), ensure_ascii=False, indent=2))
     elif options.ver_tarea:
         print(json.dumps(queue.inspect(options.ver_tarea), ensure_ascii=False, indent=2))
+    elif options.estado_trabajador:
+        print(json.dumps(queue.worker_status(), ensure_ascii=False, indent=2))
+    elif options.listar_avisos:
+        print(json.dumps(list_notices(queue), ensure_ascii=False, indent=2))
+    elif options.entregar_avisos:
+        print(f"Avisos entregados: {deliver(queue)}")
     else:
         print(queue.cancel(options.cancelar_tarea))
 
@@ -317,7 +386,7 @@ def _scheduler_command(args):
     from datetime import datetime
 
     from core.scheduler import Scheduler
-    from core.task_queue import WorkerBusy, queue_for
+    from core.task_queue import DEFAULT_TIMEOUT, WorkerBusy, queue_for
 
     parser = argparse.ArgumentParser(description="Programaciones persistentes de OmniForge")
     commands = parser.add_mutually_exclusive_group(required=True)
@@ -329,26 +398,39 @@ def _scheduler_command(args):
     commands.add_argument("--cancelar-programacion", metavar="ID")
     commands.add_argument("--tick-scheduler", action="store_true")
     commands.add_argument("--scheduler", action="store_true")
-    parser.add_argument("--en", metavar="FECHA_ISO")
+    schedule_time = parser.add_mutually_exclusive_group()
+    schedule_time.add_argument("--en", metavar="FECHA_ISO")
+    schedule_time.add_argument("--a-las", metavar="HH:MM")
+    parser.add_argument("--zona", metavar="ZONA_IANA")
+    parser.add_argument("--dias", metavar="DÍAS_ISO", help="Dígitos del 1 (lunes) al 7 (domingo).")
     parser.add_argument("--cada", type=int, metavar="SEGUNDOS")
     parser.add_argument("--prioridad", type=int)
+    parser.add_argument("--plazo", type=int, metavar="SEGUNDOS")
     parser.add_argument("--solo", action="store_true")
     skills = parser.add_mutually_exclusive_group()
     skills.add_argument("--sin-skills", action="store_const", const="off", dest="policy")
     skills.add_argument("--validar-skill", action="store_const", const="validate", dest="policy")
     options = parser.parse_args(args)
-    if options.programar and not options.en:
-        parser.error("--programar requiere --en con fecha y zona horaria.")
+    if options.programar and not (options.en or options.a_las):
+        parser.error("--programar requiere --en o --a-las con --zona.")
+    if options.a_las and (not options.zona or options.cada is not None):
+        parser.error("--a-las requiere --zona y es incompatible con --cada.")
+    if not options.a_las and (options.zona is not None or options.dias is not None):
+        parser.error("--zona y --dias requieren --a-las.")
     if not options.programar and (options.solo or options.policy or
-                                  any(value is not None for value in (options.en, options.cada, options.prioridad))):
-        parser.error("--en, --cada, --prioridad, --solo y las opciones de skills requieren --programar.")
+                                  any(value is not None for value in (
+                                      options.en, options.a_las, options.cada, options.prioridad, options.plazo,
+                                  ))):
+        parser.error("Las opciones de programación requieren --programar.")
 
     queue = queue_for(CONFIG)
     scheduler = Scheduler(queue)
     if options.programar:
         schedule_id = scheduler.create(
-            " ".join(options.programar), datetime.fromisoformat(options.en), interval=options.cada,
+            " ".join(options.programar), datetime.fromisoformat(options.en) if options.en else None,
+            interval=options.cada, local_time=options.a_las, zone=options.zona, weekdays=options.dias or "1234567",
             solo=options.solo, skill_policy=options.policy or "auto", priority=options.prioridad or 0,
+            timeout_seconds=DEFAULT_TIMEOUT if options.plazo is None else options.plazo,
         )
         print(schedule_id)
     elif options.listar_programaciones:
@@ -438,11 +520,38 @@ def _interactive(solo, skill_policy, saver):
         print(f"\nRespuesta:\n{result}\n")
 
 
+def _approval_command(args):
+    import json
+    from core.tool_policy import store_for
+
+    option = args[0]
+    listings = ("--listar-aprobaciones", "--ver-auditoria-herramientas")
+    if len(args) != (1 if option in listings else 2):
+        raise ValueError(f"Uso: python main.py {option}" + ("" if option in listings else " ID"))
+    store = store_for(CONFIG)
+    if option == "--listar-aprobaciones":
+        result = store.recent()
+    elif option == "--ver-auditoria-herramientas":
+        result = store.audit_history()
+    elif option == "--ver-aprobacion":
+        result = store.inspect(args[1])
+    else:
+        result = {"id": args[1], "state": store.decide(args[1], option == "--aprobar-herramienta")}
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
 if __name__ == "__main__":
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     args = sys.argv[1:]
+    if args and args[0] in ("--listar-aprobaciones", "--ver-auditoria-herramientas", "--ver-aprobacion",
+                            "--aprobar-herramienta", "--rechazar-herramienta"):
+        try:
+            _approval_command(args)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            sys.exit(str(exc))
+        sys.exit(0)
     if args and args[0] in ("--programar", "--listar-programaciones", "--ver-programacion",
                             "--pausar-programacion", "--reanudar-programacion",
                             "--cancelar-programacion", "--tick-scheduler", "--scheduler"):
@@ -452,7 +561,8 @@ if __name__ == "__main__":
             sys.exit(str(exc))
         sys.exit(0)
     if args and args[0] in ("--encolar", "--trabajar-cola", "--listar-tareas",
-                            "--ver-tarea", "--cancelar-tarea"):
+                            "--ver-tarea", "--cancelar-tarea", "--estado-trabajador",
+                            "--listar-avisos", "--entregar-avisos"):
         try:
             _queue_command(args)
         except (ValueError, OSError, sqlite3.Error) as exc:

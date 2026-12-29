@@ -200,7 +200,7 @@ completadas y el catálogo permite invocar skills activas por intención o por
 nombre. El siguiente orden amplía esas capacidades y concreta las fases
 de autonomía operativa, autorización y control remoto del roadmap original.
 
-1. [ ] **Política común de herramientas y aprobaciones.** Aplicar una política
+1. [x] **Política común de herramientas y aprobaciones.** Aplicar una política
    externa al modelo antes de despachar llamadas del grafo, flujos y plugins.
    Definir perfiles por proyecto, rutas autorizadas y permisos de red, terminal
    y escritorio. Las aprobaciones sensibles quedan ligadas a una acción y a sus
@@ -210,7 +210,7 @@ de autonomía operativa, autorización y control remoto del roadmap original.
    [Aprobaciones de OpenClaw](https://docs.openclaw.ai/tools/exec-approvals)
    · [Aislamiento de OpenClaw](https://docs.openclaw.ai/sandboxing)
 
-2. [ ] **Supervisar tareas activas y programaciones.** Añadir latido del
+2. [x] **Supervisar tareas activas y programaciones.** Añadir latido del
    trabajador, plazo total por tarea, cancelación cooperativa y seguimiento
    del árbol de procesos. Persistir historial y eventos de finalización para
    que fallo de entrega y fallo de ejecución tengan estados distintos.
@@ -455,6 +455,27 @@ de los proyectos).
   Se conserva el comportamiento del servidor.
 
 ---
+
+## 2026-12-28 — OmniForge: supervisión de tareas y programaciones
+
+- [x] Supervisar tareas activas y programaciones (sesión Codex del 2026-12-28).
+  El trabajador registra latidos y aplica plazos y cancelaciones por tarea.
+  Cierra el árbol de procesos si la tarea sigue activa tras la cancelación
+  cooperativa y deja en revisión los efectos inciertos.
+- El historial y los avisos locales se guardan junto al cierre de la tarea.
+  Tras interrumpir y reiniciar el trabajador en Windows, un aviso pendiente
+  quedó entregado con una sola ejecución de la tarea.
+- El scheduler admite horarios locales con zona IANA y días de la semana.
+
+## 2026-12-28 — OmniForge: política de herramientas
+
+La CLI admite perfiles configurables por directorio de proyecto. El grafo,
+el planificador, los flujos y la reproducción de skills aplican la política
+antes de despachar efectos. Las aprobaciones locales caducan, se consumen
+una sola vez y quedan ligadas a los argumentos y a la versión de la política.
+Los flujos lineales comprueban las aprobaciones estáticas antes de su primera
+operación. El README registra la evaluación de Job Objects de Windows y
+los límites que requieren un ejecutor aislado.
 
 ## 2026-12-28 — OmniForge: ejecución persistente y flujos
 

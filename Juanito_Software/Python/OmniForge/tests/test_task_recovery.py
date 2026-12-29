@@ -43,7 +43,7 @@ def _interrumpir(cola, task, *, before=None):
 
 def test_recupera_una_inferencia_pendiente_desde_el_checkpoint(cola_local):
     job_id = _interrumpir(cola_local, "Preparar resumen", before=["reason"])
-    assert work_queue(cola_local) == 1
+    assert work_queue(cola_local, supervised=False) == 1
     assert cola_local.inspect(job_id)["state"] == "completed"
     assert "Respuesta persistente" in cola_local.inspect(job_id)["result"]
 
@@ -55,7 +55,7 @@ def test_reconcilia_resultado_final_sin_invocar_el_modelo(cola_local, monkeypatc
         raise AssertionError("El resultado final ya estaba persistido.")
 
     monkeypatch.setattr(llm, "build_llm_list", modelo_prohibido)
-    assert work_queue(cola_local) == 1
+    assert work_queue(cola_local, supervised=False) == 1
     assert cola_local.inspect(job_id)["outcome"] == "unverified"
     assert "Respuesta persistente" in cola_local.inspect(job_id)["result"]
 
@@ -63,7 +63,7 @@ def test_reconcilia_resultado_final_sin_invocar_el_modelo(cola_local, monkeypatc
 def test_reinicio_no_repite_una_accion_con_efecto_incierto(cola_local, tmp_path):
     job_id = _interrumpir(cola_local, "Acción externa", before=["tools"])
     (tmp_path / "efecto.txt").write_text("efecto anterior", encoding="utf-8")
-    assert work_queue(cola_local) == 1
+    assert work_queue(cola_local, supervised=False) == 1
     assert cola_local.inspect(job_id)["state"] == "review"
     assert (tmp_path / "efecto.txt").read_text(encoding="utf-8") == "efecto anterior"
 
@@ -71,7 +71,7 @@ def test_reinicio_no_repite_una_accion_con_efecto_incierto(cola_local, tmp_path)
 def test_reinicio_marca_para_revision_una_tarea_sin_checkpoint(cola_local):
     job_id = cola_local.enqueue("Flujo directo", solo=True)
     assert cola_local.claim().id == job_id
-    assert work_queue(cola_local) == 1
+    assert work_queue(cola_local, supervised=False) == 1
     assert cola_local.inspect(job_id)["state"] == "review"
 
 
@@ -95,7 +95,7 @@ def test_reinicio_reconcilia_el_diario_del_flujo_con_el_id_de_la_cola(cola_local
     assert journal.start(compile_request(task), "solo", run_id=job_id) == job_id
     journal.begin_step(job_id, 1)
 
-    assert work_queue(cola_local) == 1
+    assert work_queue(cola_local, supervised=False) == 1
     assert cola_local.inspect(job_id)["state"] == "review"
     run = journal.inspect(job_id)
     assert run["state"] == "interrupted"

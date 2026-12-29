@@ -14,6 +14,7 @@ from typing import Callable
 
 from core import direct_skills, search_skills
 from core.skill_intents import _NAME
+from core.tool_policy import authorize
 
 MAX_STEPS = 8
 MAX_PROGRAM_TEXT = 3000
@@ -354,6 +355,7 @@ def preflight(config,resolved):
     for name,adapter,args in resolved:
         if adapter.domain!="filesystem":
             continue
+        authorize(config, name, args, "flujo", preflight=True)
         target=direct_skills._safe_target(config,args["name"])
         key=os.path.normcase(str(target))
         previous=virtual.get(key)
@@ -382,14 +384,14 @@ def execute(config,bound,stored,callbacks,journal=None,run_id=None):
         return advanced_workflow.execute(config,bound,stored,callbacks,journal,run_id)
     resolved=validate(bound,stored)
     preflight(config,resolved)
+    for name, _, args in resolved:
+        if not any(isinstance(value, dict) for value in args.values()):
+            authorize(config, name, args, "flujo", consume=False)
     results=[]
     outputs=[]
     for index,(name,adapter,args) in enumerate(resolved,1):
         try:
             print(f"  [Flujo] {index}/{len(resolved)} {name}")
-            # Journal the intent before effects. Values are never persisted here.
-            if journal:
-                journal.begin_step(run_id,index)
             actual={}
             for arg,value in args.items():
                 if isinstance(value,dict):
@@ -397,6 +399,10 @@ def execute(config,bound,stored,callbacks,journal=None,run_id=None):
                     actual[arg]=outputs[ref["step"]-1][ref["field"]]
                 else:
                     actual[arg]=value
+            authorize(config, name, actual, "flujo")
+            # El diario registra la intención después de la autorización y antes del efecto.
+            if journal:
+                journal.begin_step(run_id,index)
             run=adapter.run_data if stored["schema"]==4 and adapter.run_data else adapter.run
             result=run(config,actual,callbacks)
             if not isinstance(result,StepOutput):

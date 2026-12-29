@@ -118,6 +118,17 @@ class RunJournal:
         with self.db() as db:
             return db.execute("SELECT 1 FROM workflow_runs WHERE id=?", (run_id,)).fetchone() is not None
 
+    def interrupt_if_running(self, run_id, reason):
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                UPDATE workflow_runs SET state='interrupted',finished_at=CURRENT_TIMESTAMP,error_type=?
+                WHERE id=? AND state='running'
+            """, (reason,run_id))
+            if row.rowcount:
+                db.execute("UPDATE workflow_steps SET state='uncertain' WHERE run_id=? AND state='started'",
+                           (run_id,))
+
 
 def journal_for(config):
     return RunJournal(Path(config.memory.path).parent/"workflow_runs.sqlite3")

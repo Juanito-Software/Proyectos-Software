@@ -1,3 +1,4 @@
 /memory/*.db-journal
 /memory/*.db-shm
 /memory/*.db-wal
+/memory/avisos/

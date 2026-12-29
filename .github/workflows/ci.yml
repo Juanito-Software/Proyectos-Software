@@ -730,7 +730,7 @@ jobs:
             # dependencias»).
             requisitos: -r requirements.txt -r requirements-dev.txt
           - proyecto: Juanito_Software/Python/OmniForge
-            minimo: 293
+            minimo: 305
             # Solo requirements-dev.txt: la suite no importa los pesos pesados
             # de requirements.txt (browser-use, playwright, open-interpreter,
             # pyautogui), y instalarlos alargaría el job sin aportar nada.
