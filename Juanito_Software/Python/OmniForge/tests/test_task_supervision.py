@@ -7,7 +7,24 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from config import CONFIG
+from core.file_lock import LockBusy, lock_file
 from core.task_queue import TaskQueue
+
+
+_HIJO_BLOQUEADO = """
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from core.file_lock import lock_file
+
+with lock_file(Path("hijo.lock")):
+    Path("hijo-listo").touch()
+    limite = time.monotonic() + 60
+    while not Path("hijo-salir").exists() and time.monotonic() < limite:
+        time.sleep(0.05)
+"""
 
 
 def _ejecutar_prueba(job, recover):
@@ -19,10 +36,8 @@ def _ejecutar_prueba(job, recover):
         return "terminada", "done"
     if job.task == "bloqueada":
         before_effect()
-        child = subprocess.Popen([sys.executable, "-c",
-                                  "import time; from pathlib import Path; time.sleep(6); Path('hijo.txt').touch()"],
-                                 cwd=base)
-        (base / "pid.txt").write_text(str(child.pid), encoding="utf-8")
+        app = Path(__file__).resolve().parents[1]
+        subprocess.Popen([sys.executable, "-c", _HIJO_BLOQUEADO, str(app)], cwd=base)
         time.sleep(60)
     else:
         (base / "lista.txt").touch()
@@ -40,15 +55,26 @@ def test_plazo_termina_el_arbol_y_la_cola_sigue(monkeypatch, tmp_path):
     hung = queue.enqueue("bloqueada", priority=1, timeout_seconds=7)
     next_id = queue.enqueue("rápida", timeout_seconds=10)
     started = time.monotonic()
-    assert work_queue(queue, execute=_ejecutar_prueba) == 2
-    assert time.monotonic() - started < 20
-    pid_file = tmp_path / "pid.txt"
-    assert pid_file.is_file(), queue.inspect(hung)
-    assert queue.inspect(hung)["state"] == "review"
-    assert queue.inspect(hung)["outcome"] == "timeout"
-    assert queue.inspect(next_id)["state"] == "completed"
-    time.sleep(max(0, pid_file.stat().st_mtime + 7 - time.time()))
-    assert not (tmp_path / "hijo.txt").exists()
+    try:
+        assert work_queue(queue, execute=_ejecutar_prueba) == 2
+        assert time.monotonic() - started < 20
+        assert (tmp_path / "hijo-listo").is_file(), queue.inspect(hung)
+        assert queue.inspect(hung)["state"] == "review"
+        assert queue.inspect(hung)["outcome"] == "timeout"
+        assert queue.inspect(next_id)["state"] == "completed"
+        # El SO libera el bloqueo al terminar el descendiente.
+        limite = time.monotonic() + 3
+        while True:
+            try:
+                with lock_file(tmp_path / "hijo.lock"):
+                    break
+            except LockBusy as exc:
+                if time.monotonic() >= limite:
+                    raise AssertionError("El descendiente sigue activo después del plazo.") from exc
+                time.sleep(0.05)
+    finally:
+        # Si hay una regresión, el descendiente puede salir sin quedar huérfano.
+        (tmp_path / "hijo-salir").touch()
 
 
 def test_cancelacion_activa_cooperativa_y_latido(monkeypatch, tmp_path):
