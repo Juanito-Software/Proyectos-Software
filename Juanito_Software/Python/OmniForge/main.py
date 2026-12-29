@@ -693,11 +693,19 @@ if __name__ == "__main__":
         sys.exit(0)
     solo = "--solo" in args
     keep_browser = "--keep-browser-open" in args
-    for option in ("--ver-skill","--confirmar-skill","--eliminar-skill","--renombrar-skill"):
+    for option in ("--ver-skill","--confirmar-skill","--eliminar-skill","--renombrar-skill",
+                   "--privatizar-skill","--compartir-skill"):
         if option in args:
-            from core.procedures import inspect_skill, confirm_skill, delete_skill, rename_skill
-            command = {"--ver-skill":inspect_skill, "--confirmar-skill":confirm_skill,
-                       "--eliminar-skill":delete_skill, "--renombrar-skill":rename_skill}[option]
+            from core import procedures
+
+            command = {
+                "--ver-skill": procedures.inspect_skill,
+                "--confirmar-skill": procedures.confirm_skill,
+                "--eliminar-skill": procedures.delete_skill,
+                "--renombrar-skill": procedures.rename_skill,
+                "--privatizar-skill": procedures.privatize_skill,
+                "--compartir-skill": procedures.share_skill,
+            }[option]
             argc = 3 if option=="--renombrar-skill" else 2
             if len(args)!=argc or args[0]!=option:
                 sys.exit(f"Uso: python main.py {option} IDENTIFICADOR" + (" NOMBRE" if argc==3 else ""))

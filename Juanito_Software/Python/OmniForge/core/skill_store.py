@@ -7,8 +7,9 @@ import uuid
 
 
 class SkillStore:
-    def __init__(self, path):
+    def __init__(self, path, *, project=None):
         self.path = Path(path)
+        self.project = project
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.db() as db:
             db.executescript("""
@@ -33,6 +34,10 @@ class SkillStore:
                 task_key TEXT PRIMARY KEY, skill TEXT NOT NULL REFERENCES skills(id));
             CREATE INDEX IF NOT EXISTS by_skill_alias ON skill_aliases(skill);
             CREATE INDEX IF NOT EXISTS by_variant ON attempts(skill,goal,version);
+            CREATE TABLE IF NOT EXISTS skill_visibility(
+                skill TEXT PRIMARY KEY REFERENCES skills(id) ON DELETE CASCADE,
+                project TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS legacy_skill_stores(project TEXT PRIMARY KEY);
             """)
 
     @contextmanager
@@ -40,13 +45,38 @@ class SkillStore:
         with closing(sqlite3.connect(self.path, timeout=5)) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON")
+            db.create_function("skill_project", 0, lambda: self.project, deterministic=True)
+            db.execute("""
+                CREATE TEMP VIEW visible_skills AS
+                SELECT s.*, CASE WHEN p.project IS NULL THEN 'compartida' ELSE 'privada' END visibility
+                FROM skills s LEFT JOIN skill_visibility p ON p.skill=s.id
+                WHERE p.project IS NULL OR p.project=skill_project()
+            """)
             with db:
                 yield db
 
     @staticmethod
     def _latest(db, key, goal):
-        return db.execute("""SELECT * FROM variants WHERE skill=? AND goal=?
-                          ORDER BY version DESC LIMIT 1""", (key,goal)).fetchone()
+        return db.execute("""SELECT v.* FROM variants v JOIN visible_skills s ON s.id=v.skill
+                          WHERE v.skill=? AND v.goal=? ORDER BY v.version DESC LIMIT 1""", (key,goal)).fetchone()
+
+    @staticmethod
+    def _guard(db,key):
+        private = db.execute("SELECT 1 FROM skill_visibility WHERE skill=?", (key,)).fetchone()
+        if private and not db.execute("SELECT 1 FROM visible_skills WHERE id=?", (key,)).fetchone():
+            raise ValueError("Skill no disponible en este proyecto.")
+
+    def set_private(self, key, private):
+        if not self.project:
+            raise ValueError("Selecciona un perfil registrado para cambiar la visibilidad.")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM visible_skills WHERE id=?", (key,)).fetchone():
+                raise ValueError("Skill no encontrada en este proyecto.")
+            if private:
+                db.execute("INSERT OR IGNORE INTO skill_visibility VALUES (?,?)", (key,self.project))
+            else:
+                db.execute("DELETE FROM skill_visibility WHERE skill=? AND project=?", (key,self.project))
 
     def get(self, key, goal):
         with self.db() as db:
@@ -63,6 +93,7 @@ class SkillStore:
         source = uuid.uuid4().hex
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
+            self._guard(db,key)
             db.execute("INSERT OR IGNORE INTO skills VALUES(?,?)",(key,title))
             for goal, recipe in recipes.items():
                 current = self._latest(db,key,goal)
@@ -80,7 +111,7 @@ class SkillStore:
             db.execute("BEGIN IMMEDIATE")
             for row in rows:
                 current = self._latest(db,row["skill"],row["goal"])
-                if current["version"] != row["version"] or current["state"] == "suspended":
+                if not current or current["version"] != row["version"] or current["state"] == "suspended":
                     continue
                 db.execute("UPDATE variants SET state=? WHERE skill=? AND goal=? AND version=?",
                            ("active" if success else "suspended",row["skill"],row["goal"],row["version"]))
@@ -90,8 +121,8 @@ class SkillStore:
     def list_current(self):
         with self.db() as db:
             return db.execute("""
-              SELECT s.title,v.*,count(a.id) attempts FROM variants v
-              JOIN skills s ON s.id=v.skill LEFT JOIN attempts a
+              SELECT s.title,s.visibility,v.*,count(a.id) attempts FROM variants v
+              JOIN visible_skills s ON s.id=v.skill LEFT JOIN attempts a
               USING(skill,goal,version)
               WHERE v.version=(SELECT max(x.version) FROM variants x
                 WHERE x.skill=v.skill AND x.goal=v.goal)
@@ -110,7 +141,7 @@ class SkillStore:
                      WHERE step.type='object'
                      AND coalesce(json_extract(v.recipe,step.fullkey||'.dispatched'),1)
                      AND coalesce(json_extract(v.recipe,step.fullkey||'.result'),'returned')='returned') tools
-                FROM variants v JOIN skills s ON s.id=v.skill
+                FROM variants v JOIN visible_skills s ON s.id=v.skill
                 LEFT JOIN skill_profiles p ON p.skill=v.skill
                 WHERE v.state='active' AND json_valid(v.recipe)
                   AND v.version=(SELECT max(x.version) FROM variants x
@@ -132,11 +163,13 @@ class SkillStore:
         # strict contract, never from a nearest vector alone.
         if SkillStore._latest(db,key,"trace") is not None:
             return key
-        alias = db.execute("SELECT skill FROM skill_aliases WHERE task_key=?", (key,)).fetchone()
+        alias = db.execute("""SELECT a.skill FROM skill_aliases a JOIN visible_skills s ON s.id=a.skill
+                           WHERE a.task_key=?""", (key,)).fetchone()
         if alias:
             return alias["skill"]
         if family:
-            rows = db.execute("SELECT * FROM skill_profiles WHERE family=? ORDER BY rowid",
+            rows = db.execute("""SELECT p.* FROM skill_profiles p JOIN visible_skills s ON s.id=p.skill
+                              WHERE p.family=? ORDER BY p.rowid""",
                               (family,)).fetchall()
             if rows:
                 if embedding:
@@ -164,12 +197,14 @@ class SkillStore:
 
     def profile(self,key):
         with self.db() as db:
-            row = db.execute("SELECT family,descriptor,parameters FROM skill_profiles WHERE skill=?",(key,)).fetchone()
+            row = db.execute("""SELECT p.family,p.descriptor,p.parameters FROM skill_profiles p
+                             JOIN visible_skills s ON s.id=p.skill WHERE p.skill=?""",(key,)).fetchone()
             return dict(row) if row else None
 
     def has_profile_family(self, family):
         with self.db() as db:
-            return db.execute("SELECT 1 FROM skill_profiles WHERE family=? LIMIT 1", (family,)).fetchone() is not None
+            return db.execute("""SELECT 1 FROM skill_profiles p JOIN visible_skills s ON s.id=p.skill
+                              WHERE p.family=? LIMIT 1""", (family,)).fetchone() is not None
 
     def record_direct(self,row,mode,success,alias=None):
         with self.db() as db:
@@ -192,7 +227,8 @@ class SkillStore:
 
     def profile_embedding(self, descriptor, model):
         with self.db() as db:
-            row = db.execute("SELECT vector FROM skill_profiles WHERE descriptor=? AND model=? AND vector IS NOT NULL LIMIT 1",
+            row = db.execute("""SELECT p.vector FROM skill_profiles p JOIN visible_skills s ON s.id=p.skill
+                             WHERE p.descriptor=? AND p.model=? AND p.vector IS NOT NULL LIMIT 1""",
                              (descriptor,model)).fetchone()
             return json.loads(row["vector"]) if row else None
 
@@ -203,7 +239,8 @@ class SkillStore:
         from core.skill_intents import cosine
         model, vector = embedding
         with self.db() as db:
-            rows = db.execute("SELECT p.*,s.title FROM skill_profiles p JOIN skills s ON s.id=p.skill WHERE model=? AND vector IS NOT NULL",
+            rows = db.execute("""SELECT p.*,s.title FROM skill_profiles p JOIN visible_skills s ON s.id=p.skill
+                              WHERE p.model=? AND p.vector IS NOT NULL""",
                               (model,)).fetchall()
             out = []
             for row in rows:
@@ -223,6 +260,7 @@ class SkillStore:
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             original_key = key
+            self._guard(db,original_key)
             key = self._resolve_trace(db,key,intent.family if intent else None,embedding)
             db.execute("INSERT OR IGNORE INTO skills VALUES(?,?)",(key,title))
             # Upgrade legacy tool-chain titles on a fresh observation, without
@@ -277,13 +315,15 @@ class SkillStore:
 
     def title(self,key):
         with self.db() as db:
-            row = db.execute("SELECT title FROM skills WHERE id=?",(key,)).fetchone()
+            row = db.execute("SELECT title FROM visible_skills WHERE id=?",(key,)).fetchone()
             return row["title"] if row else key
 
     def inspect(self,key):
         with self.db() as db:
-            rows = db.execute("""SELECT v.*,s.title FROM variants v JOIN skills s ON s.id=v.skill
+            rows = db.execute("""SELECT v.*,s.title,s.visibility FROM variants v JOIN visible_skills s ON s.id=v.skill
                 WHERE v.skill=? ORDER BY v.goal,v.version DESC""",(key,)).fetchall()
+            if not rows:
+                return []
             profile = db.execute("SELECT family,descriptor,parameters,model FROM skill_profiles WHERE skill=?",(key,)).fetchone()
             semantic = dict(profile) if profile else None
             if semantic:
@@ -291,6 +331,7 @@ class SkillStore:
             return [{
                 "semantic":semantic,
                 "id":row["skill"], "title":row["title"], "goal":row["goal"],
+                "visibility":row["visibility"],
                 "version":row["version"],"state":row["state"],"procedure":json.loads(row["recipe"]),
                 "attempts":[dict(a) for a in db.execute("""SELECT action,outcome,mode,at FROM attempts
                     WHERE skill=? AND goal=? AND version=? ORDER BY rowid""",
@@ -302,13 +343,15 @@ class SkillStore:
         if not title or len(title)>120 or any(ord(c)<32 for c in title):
             raise ValueError("Nombre inválido (1 a 120 caracteres, una línea).")
         with self.db() as db:
-            if db.execute("UPDATE skills SET title=? WHERE id=?", (title,key)).rowcount != 1:
+            if db.execute("UPDATE skills SET title=? WHERE id IN (SELECT id FROM visible_skills WHERE id=?)",
+                          (title,key)).rowcount != 1:
                 raise ValueError("Skill no encontrada.")
 
     def delete(self,key):
         """Remove one exact skill, its versions, aliases and validation history."""
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
+            self._guard(db,key)
             tables = ("attempts","variants","skill_aliases","skill_profiles")
             exists = db.execute("SELECT 1 FROM skills WHERE id=?",(key,)).fetchone()
             # Prior manual SQL deletions may have left orphaned child rows.

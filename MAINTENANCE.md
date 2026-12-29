@@ -239,16 +239,12 @@ de autonomía operativa, autorización y control remoto del roadmap original.
    [Almacenamiento de sesiones de Hermes Agent](https://hermesagent.com/docs/developer-guide/session-storage)
    · [CLI de Hermes Agent](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/reference/cli-commands.md#global-entrypoint)
 
-5. [ ] **Skills portables y revisables.** Añadir importación y exportación
-   local de un paquete con SKILL.md, procedencia, versión, requisitos, perfil
-   y opción de invocación solo manual. Importar como candidata y pasar la
-   validación de OmniForge antes de activarla. Los archivos adjuntos al paquete
-   se tratan como datos hasta su revisión. **Aceptación.** Exportar e importar
-   una skill de copia en un segundo perfil conserva el comando y los tipos de
-   parámetros. Las credenciales y los valores usados en ejemplos permanecen
-   fuera del paquete.
-   [Skills de OpenClaw](https://docs.openclaw.ai/tools/skills)
-   · [Skills de Hermes Agent](https://hermesagent.com/docs/guides/work-with-skills)
+5. [x] **Skills compartidas y privadas por proyecto.** Usar un catálogo local
+   compartido por defecto. Consolidar las skills existentes, con su historial
+   de validación, y permitir que el operador limite una skill al perfil activo
+   o vuelva a compartirla. **Aceptación.** Otro perfil reutiliza la skill de
+   copia con archivos nuevos bajo su propia política, y una skill privada
+   solo aparece y se ejecuta en el perfil propietario.
 
 6. [ ] **Cliente MCP con herramientas permitidas por servidor.** Empezar
    con un servidor local de solo lectura y un contrato de salida verificable.
@@ -271,6 +267,15 @@ de autonomía operativa, autorización y control remoto del roadmap original.
    [Arquitectura de OpenClaw](https://docs.openclaw.ai/architecture)
    · [Control de acceso de canales](https://docs.openclaw.ai/gateway/config-channels/shared-policies)
    · [Mensajería de Hermes Agent](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/user-guide/messaging/index.md)
+
+8. [ ] **Intercambio de skills entre instalaciones.** Añadir importación y
+   exportación local de un paquete con SKILL.md, procedencia, versión,
+   requisitos y opción de invocación solo manual. Importar como candidata
+   y validar antes de activarla. Los adjuntos se tratan como datos y el
+   paquete conserva comandos y tipos de parámetros sin incluir credenciales
+   ni valores de ejemplo.
+   [Skills de OpenClaw](https://docs.openclaw.ai/tools/skills)
+   · [Skills de Hermes Agent](https://hermesagent.com/docs/guides/work-with-skills)
 
 El orden prioriza autorización y recuperación antes de ampliar el acceso
 externo. Sigue vigente el alcance local-first en Windows, la validación
@@ -455,6 +460,15 @@ de los proyectos).
   Se conserva el comportamiento del servidor.
 
 ---
+
+## 2026-12-29 — OmniForge: catálogo compartido de skills
+
+- [x] Skills compartidas y privadas por proyecto (sesión Codex del 2026-12-29).
+  El catálogo combina las skills anteriores y permite limitar su visibilidad al
+  proyecto activo. Las sesiones y la memoria siguen separadas.
+- La skill de copia del almacén habitual se reutilizó en otro perfil, con
+  archivos nuevos, por petición natural en modo solo y con comando explícito
+  en el planificador. La importación y exportación quedan para el punto 8.
 
 ## 2026-12-29 — OmniForge: sesiones y perfiles por proyecto
 
