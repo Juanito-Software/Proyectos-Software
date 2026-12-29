@@ -222,7 +222,7 @@ de autonomía operativa, autorización y control remoto del roadmap original.
    · [Entrega de resultados](https://docs.openclaw.ai/automation/cron-jobs/delivery)
    · [Cron de Hermes Agent](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/reference/cli-commands.md#hermes-cron)
 
-3. [ ] **Reversión de cambios de archivos.** Guardar una versión previa
+3. [x] **Reversión de cambios de archivos.** Guardar una versión previa
    acotada para las escrituras y eliminaciones autorizadas. Asociarla al ID de
    tarea y ofrecer vista previa, comparación y restauración bajo aprobación.
    **Aceptación.** El usuario puede recuperar un archivo concreto. Si lo
@@ -230,7 +230,7 @@ de autonomía operativa, autorización y control remoto del roadmap original.
    antes de restaurar. La operación conserva el historial Git del usuario.
    [Checkpoints y rollback de Hermes Agent](https://hermesagent.com/docs/user-guide/checkpoints-and-rollback)
 
-4. [ ] **Sesiones y perfiles por proyecto.** Conservar una conversación
+4. [x] **Sesiones y perfiles por proyecto.** Conservar una conversación
    reanudable con su directorio, modelo, política y skills. Indexar sus
    mensajes con FTS5 y separar el acceso a la memoria por proyecto. Añadir
    exportación y retención configurables. **Aceptación.** Una sesión se puede
@@ -455,6 +455,27 @@ de los proyectos).
   Se conserva el comportamiento del servidor.
 
 ---
+
+## 2026-12-29 — OmniForge: sesiones y perfiles por proyecto
+
+- [x] Sesiones y perfiles por proyecto (sesión Codex del 2026-12-29). La CLI
+  selecciona el perfil por directorio y conserva las conversaciones en SQLite
+  con búsqueda FTS5, exportación JSON y retención por inactividad.
+- Los perfiles mantienen separados la memoria, las skills aprendidas y el
+  estado de ejecución. Al reanudar, se recuperan el directorio, el modo y el
+  modelo de la sesión y se aplica la política vigente.
+- Se comprobó la búsqueda y la continuación desde procesos distintos en
+  ambos modos. Dos proyectos conservaron recuerdos y skills activas separados.
+
+## 2026-12-28 — OmniForge: reversión de archivos
+
+- [x] Reversión de cambios de archivos (sesión Codex del 2026-12-28).
+  Las escrituras y eliminaciones explícitas guardan versiones acotadas en SQLite
+  por ID de tarea. El operador puede listar los cambios, comparar la versión
+  anterior y restaurar un archivo con aprobación individual.
+- La restauración comprueba la política vigente y detecta si el archivo cambió
+  después de la tarea, incluso tras aprobar la reversión. Se comprobó la
+  recuperación de contenido anterior y el bloqueo frente a una edición posterior.
 
 ## 2026-12-28 — OmniForge: supervisión de tareas y programaciones
 

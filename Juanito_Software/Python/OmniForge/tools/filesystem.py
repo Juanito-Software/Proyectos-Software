@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 from langchain_core.tools import tool
 
+from core.file_rollback import record_change
+
 
 @tool
 def read_file(path: str) -> str:
@@ -25,8 +27,10 @@ def write_file(path: str, content: str) -> str:
     """Escribe content en path. Crea directorios intermedios si es necesario."""
     try:
         target = Path(path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+        data = content.replace("\n", os.linesep).encode("utf-8")
+        with record_change(target, expected=data) as path_to_write:
+            path_to_write.parent.mkdir(parents=True, exist_ok=True)
+            path_to_write.write_bytes(data)
         return f"OK: Archivo escrito en {path} ({len(content)} caracteres)"
     except PermissionError:
         return f"ERROR: Sin permisos para escribir: {path}"
@@ -58,7 +62,8 @@ def delete_file(path: str) -> str:
         target = Path(path)
         if target.is_dir():
             return f"ERROR: {path} es un directorio. Usa herramientas de sistema para eliminar directorios."
-        target.unlink()
+        with record_change(target, expected=None) as path_to_delete:
+            path_to_delete.unlink()
         return f"OK: Archivo eliminado: {path}"
     except FileNotFoundError:
         return f"ERROR: Archivo no encontrado: {path}"

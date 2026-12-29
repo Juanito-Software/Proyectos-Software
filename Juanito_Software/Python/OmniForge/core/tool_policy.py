@@ -11,6 +11,8 @@ from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from core.file_rollback import DATABASE as ROLLBACK_DATABASE
+from core.sessions import DATABASE as SESSION_DATABASE
 from core.task_control import before_effect, check_cancelled
 
 
@@ -66,6 +68,7 @@ class Profile:
     controls: dict
     rules: dict
     ttl: int
+    project_root: Path | None = None
 
 
 def _policy_path(config):
@@ -86,7 +89,13 @@ def _path_list(values, base):
 
 def _profile(config, cwd):
     path = _policy_path(config)
+    project = config.project
     if path is None:
+        if project:
+            root = config.tools.filesystem_root
+            return Profile("proyecto", "politica-local", (project.root,), Path(root).resolve() if root else None,
+                           (project.state_root, project.manifest), dict.fromkeys(
+                               ("network", "terminal", "desktop", "plugins"), "deny"), {}, 300, project.root)
         return None
     try:
         source = path.read_bytes()
@@ -99,8 +108,8 @@ def _profile(config, cwd):
         projects = data.get("projects", {})
         if not isinstance(projects, dict) or any(value not in profiles for value in projects.values()):
             raise ValueError("Las asignaciones de proyecto deben indicar perfiles declarados.")
-        matching = [(project, projects[entry]) for entry in projects
-                    if cwd.is_relative_to(project := (path.parent / entry).resolve())]
+        matching = [(workspace, projects[entry]) for entry in projects
+                    if cwd.is_relative_to(workspace := (path.parent / entry).resolve())]
         base, name = max(matching, key=lambda match: len(match[0].parts)) if matching else (path.parent, name)
         settings = profiles[name]
         domains = {"network", "terminal", "desktop", "plugins"}
@@ -119,14 +128,17 @@ def _profile(config, cwd):
         state = (db_path, memory, memory.with_suffix(".db"), memory.with_suffix(".embeddings.json"),
                  *(db_path.parent / name for name in (
                      "agent_checkpoints.db", "task_queue.db", "task_queue.worker.db",
-                     "workflow_runs.sqlite3", "procedures.sqlite3",
+                     "workflow_runs.sqlite3", "procedures.sqlite3", ROLLBACK_DATABASE,
+                     SESSION_DATABASE, "sessions.worker.db",
                  )))
         protected = (path, _APP_DIR / ".env", db_path.parent / "avisos", *state,
                      *(item.with_name(item.name + suffix) for item in state
                        for suffix in ("-wal", "-shm", "-journal")))
+        if project:
+            protected += (project.state_root, project.manifest)
         return Profile(name, _digest(source), _path_list(settings.get("roots", ["."]), base),
                        Path(config.tools.filesystem_root).resolve() if config.tools.filesystem_root else None,
-                       protected, controls, rules, ttl)
+                       protected, controls, rules, ttl, project.root if project else None)
     except (OSError, ValueError, TypeError, KeyError) as exc:
         raise PolicyBlocked(f"No se pudo cargar la política de herramientas: {exc}") from exc
 
@@ -246,6 +258,8 @@ def _file_path(profile, path, cwd, kind):
         raise PolicyBlocked("La ruta resuelta es una ruta de red denegada.")
     if profile.roots and not any(target.is_relative_to(root) for root in profile.roots):
         raise PolicyBlocked("La ruta queda fuera de las raíces autorizadas.")
+    if profile.project_root and not target.is_relative_to(profile.project_root):
+        raise PolicyBlocked("La ruta queda fuera del proyecto activo.")
     if profile.legacy_root and not target.is_relative_to(profile.legacy_root):
         raise PolicyBlocked("La ruta queda fuera de filesystem_root.")
     if any(target.is_relative_to(protected) for protected in profile.protected):
@@ -275,22 +289,26 @@ def _decision(profile, tool, args, cwd):
         return profile.rules.get("system" if tool in _SYSTEM else "text", "allow"), None
     domain = ("terminal" if tool in {"run_command","run_code"} else
               "desktop" if tool in _DESKTOP else "plugins")
-    if (profile.roots or profile.legacy_root or profile.controls["network"] != "allow"
+    if (profile.roots or profile.project_root or profile.legacy_root or profile.controls["network"] != "allow"
             or any(value != "allow" for value in profile.rules.values())):
         raise PolicyBlocked(f"{domain} requiere un perfil de host sin restricciones o aislamiento del sistema.")
     return profile.controls[domain], None
 
 
-def authorize(config, tool, args, origin, *, now=None, preflight=False, consume=True):
+def authorize(config, tool, args, origin, *, now=None, preflight=False, consume=True, require_approval=False):
     """Decide antes del efecto y consume una aprobación solo en el despacho real."""
     check_cancelled()
     has_effect = tool not in _TEXT and _FILES.get(tool, (None,))[0] not in ("file.read", "directory.list")
     cwd = Path.cwd().resolve()
     profile = _profile(config, cwd)
     if profile is None:
-        if has_effect and not preflight and consume:
-            before_effect()
-        return
+        if not require_approval:
+            if has_effect and not preflight and consume:
+                before_effect()
+            return
+        root = config.tools.filesystem_root
+        profile = Profile("local", "sin-politica", (), Path(root).resolve() if root else None,
+                          (), {}, {}, 300)
     now = int(time.time()) if now is None else now
     payload = {"profile": profile.name, "revision": profile.revision, "tool": tool,
                "origin": origin, "cwd": str(cwd), "args": args}
@@ -308,7 +326,7 @@ def authorize(config, tool, args, origin, *, now=None, preflight=False, consume=
     if preflight:
         return
     store = store_for(config)
-    if decision == "allow":
+    if decision == "allow" and not require_approval:
         if consume:
             store.audit(payload, "allow", now)
             if has_effect:

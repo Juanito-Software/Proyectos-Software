@@ -19,7 +19,7 @@ Las próximas entregas del proyecto se registran en el [roadmap de OmniForge](..
 5. [Herramientas disponibles](#herramientas-disponibles)
 6. [Arquitectura](#arquitectura)
 7. [Skills (plugins de herramientas)](#skills-plugins-de-herramientas)
-8. [Memoria persistente](#memoria-persistente)
+8. [Memoria persistente](#memoria-persistente) y [sesiones por proyecto](#sesiones-y-perfiles-por-proyecto)
 9. [Cola, recuperación y scheduler](#cola-recuperación-y-scheduler)
 10. [Cambiar de modelo LLM](#cambiar-de-modelo-llm)
 11. [Añadir herramientas propias](#añadir-herramientas-propias)
@@ -139,6 +139,7 @@ Crea un archivo `.env` en la raíz del proyecto. Es ignorado por git y cargado a
 # OPENAI_API_KEY=sk-...
 # GOOGLE_API_KEY=...
 # TESSERACT_CMD=C:\Program Files\Tesseract-OCR\tesseract.exe   # OCR (opcional)
+# OMNIFORGE_PROJECTS=D:/Configuracion/omniforge-projects.json
 ```
 
 ### `config.py` — ajustes globales
@@ -191,7 +192,8 @@ python main.py            # Planner multi-agente
 python main.py --solo     # agente único
 ```
 
-Escribe `exit` o pulsa `Ctrl+C` para salir.
+El primer mensaje abre una sesión y muestra su ID. Escribe `exit` o pulsa
+`Ctrl+C` para salir. Puedes continuar con `--reanudar-sesion ID`.
 
 ### Desde Python
 
@@ -419,6 +421,64 @@ La primera apertura importa en una transacción las tareas, los hechos, las suge
 
 `core/evaluator.py` registra cada tarea en `evaluations/evaluations.jsonl` (fallo, eficiencia, agentes) y cada `analyze_every` tareas analiza los patrones para generar un hint de mejora que se inyecta en el siguiente `plan()`.
 
+## Sesiones y perfiles por proyecto
+
+Registra los proyectos en `memory/projects.json` o indica una ruta absoluta
+con `OMNIFORGE_PROJECTS`. OmniForge elige el perfil del directorio registrado
+más específico al iniciar la CLI. Las rutas relativas del registro se
+interpretan desde el directorio del propio JSON.
+
+```json
+{
+  "projects": {
+    "D:/Trabajo/alfa": {
+      "model": "qwen3.5:9b",
+      "tool_policy": "politicas/alfa.json",
+      "skills": "auto",
+      "retention_days": 90,
+      "export_sessions": true
+    },
+    "D:/Trabajo/beta": {
+      "skills": "validate",
+      "retention_days": 30
+    }
+  }
+}
+```
+
+Cada perfil guarda sus sesiones, memoria, skills aprendidas, cola y
+programaciones en su propio directorio dentro de `memory/projects/`. Los
+plugins instalados siguen disponibles sujetos a la política. Si omites
+`tool_policy`, el perfil limita las operaciones de archivos a su raíz y
+deniega red, terminal, escritorio y plugins opacos. Una política explícita
+aplica sus propias reglas dentro del mismo alcance. Los directorios sin
+perfil siguen usando el almacén original.
+
+Desde el directorio del proyecto, ejecuta `main.py` mediante su ruta absoluta
+si está en otra carpeta.
+
+```powershell
+python main.py --nueva-sesion --solo --titulo "Pruebas del proyecto"
+python main.py --reanudar-sesion ID "Describe el resultado de la última prueba"
+python main.py --buscar-sesiones "resultado de prueba"
+python main.py --listar-sesiones
+python main.py --ver-sesion ID
+python main.py --exportar-sesion ID > sesion.json
+```
+
+Sin texto tras el ID, `--reanudar-sesion` abre el modo interactivo. La sesión
+conserva su directorio, modo y modelo, e incorpora los turnos recientes como
+contexto. Al reanudarla se aplican la política vigente y las skills que estén
+disponibles en el perfil. Si el proceso se interrumpió durante un turno, la
+pregunta queda registrada y la sesión continúa con una petición nueva.
+
+La búsqueda FTS5 indexa preguntas y respuestas. `retention_days` elimina
+del historial y del índice las sesiones inactivas al consultar el almacén.
+El valor predeterminado es 90 días y `0` conserva el historial sin caducidad.
+La retención de sesiones se aplica a la conversación. La memoria de tareas y
+los checkpoints tienen su propio almacenamiento. `export_sessions` controla
+el comando de exportación JSON.
+
 ## Cola, recuperación y scheduler
 
 El modo solo y el planificador guardan checkpoints de LangGraph en `memory/agent_checkpoints.db`. Cada invocación del grafo imprime un identificador. Los checkpoints incluyen mensajes y resultados de herramientas. Los flujos deterministas registran sus operaciones en el diario de workflows.
@@ -437,6 +497,37 @@ python main.py --estado-trabajador
 La cola conserva el directorio desde el que se encoló la tarea. El trabajador elige primero la prioridad más alta y conserva el orden de entrada entre tareas con la misma prioridad. Cada tarea tiene un plazo total de 300 segundos por defecto. Usa `--plazo SEGUNDOS` al encolar o programar para ajustarlo.
 
 `--cancelar-tarea` descarta trabajos pendientes o en revisión y solicita la parada de trabajos activos. Antes de despachar una nueva operación, el proceso de la tarea comprueba si recibió una parada. Si queda bloqueado, el supervisor le da un margen breve y termina su árbol de procesos. En Windows, el supervisor asigna el proceso a un Job Object antes de arrancar la tarea. `--estado-trabajador` muestra el latido y el PID supervisado. `--ver-tarea` incluye el plazo, las transiciones y el resultado. Una parada tras iniciar operaciones con efectos deja el trabajo en `review`. [Job Objects de Windows](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)
+
+### Revertir un cambio de archivo
+
+Usa el ID de la cola o el que aparece como `[Tarea]` en una ejecución directa.
+El listado muestra un identificador por cambio y la vista previa compara el
+contenido actual con la versión anterior. Para archivos binarios, muestra las
+huellas y los metadatos de ambas versiones. Ejecuta la restauración desde el
+directorio de la tarea original.
+
+```powershell
+python main.py --listar-cambios ID_TAREA
+python main.py --ver-cambio ID_CAMBIO
+python main.py --restaurar-archivo ID_CAMBIO
+python main.py --ver-aprobacion ID_APROBACION
+python main.py --aprobar-herramienta ID_APROBACION
+python main.py --restaurar-archivo ID_CAMBIO
+```
+
+La restauración comprueba el estado actual antes de aplicar el cambio, incluso
+después de conceder la aprobación. Una edición, eliminación o sustitución
+posterior produce un conflicto. Se aplica la política vigente y se exige una
+aprobación por cambio, también en proyectos sin política configurada. Si la
+tarea creó el archivo, la reversión lo elimina. Si lo borró, recupera sus bytes.
+La operación actúa sobre el archivo de trabajo y conserva el índice y el historial de Git.
+
+El diario SQLite conserva los últimos 128 cambios, con un máximo de 1 MiB por
+versión previa. Cubre `write_file`, `delete_file` y la creación directa desde
+skills y flujos. Los cambios de herramientas opacas como terminal, escritorio
+y plugins ZIP quedan fuera del diario. Los archivos que superen el límite y
+las operaciones interrumpidas sin resultado registrado no se pueden restaurar
+automáticamente.
 
 Al arrancar de nuevo el trabajador, reconcilia los trabajos activos. Si el checkpoint tiene un resultado final, lo recupera. Si quedó pendiente una inferencia previa a cualquier acción externa, continúa desde ese checkpoint. Los pasos con efectos inciertos quedan en `review`. En un flujo determinista, `--ver-ejecucion` muestra qué pasos están verificados, pendientes o inciertos. Comprueba los efectos antes de repetir una tarea en revisión.
 

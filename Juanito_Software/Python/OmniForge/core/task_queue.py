@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
+from core.file_lock import LockBusy, lock_file
+
 DEFAULT_TIMEOUT = 300
 
 
@@ -128,18 +130,11 @@ class TaskQueue:
     @contextmanager
     def worker(self):
         """El SO libera el bloqueo también si el proceso se interrumpe."""
-        with self.path.with_suffix(".worker.db").open("a+b") as lock:
-            lock.seek(0)
-            try:
-                if os.name == "nt":
-                    import msvcrt
-                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError as exc:
-                raise WorkerBusy("Ya hay un trabajador de la cola activo.") from exc
-            yield
+        try:
+            with lock_file(self.path.with_suffix(".worker.db")):
+                yield
+        except LockBusy as exc:
+            raise WorkerBusy("Ya hay un trabajador de la cola activo.") from exc
 
     def running(self):
         with self._connect() as db:

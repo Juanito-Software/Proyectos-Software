@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import stat
 
+from core.file_rollback import record_change
 from core.skill_intents import _PATTERNS, _NAME, describe
 
 SUPPORTED = {"directory.create", "directory.list", "file.create",
@@ -131,10 +132,11 @@ def execute(config, family, params):
             raise ValueError("Contenido superior al límite de escritura directa (64 KiB).")
         # Exclusive create: never overwrite data, even if a target appears
         # between validation and creation. No implicit rollback on failure.
-        with target.open("xb") as stream:
-            stream.write(content)
-        if _read(target)!=content:
-            raise RuntimeError("No se pudo verificar el contenido escrito.")
+        with record_change(target, expected=content) as target:
+            with target.open("xb") as stream:
+                stream.write(content)
+            if _read(target)!=content:
+                raise RuntimeError("No se pudo verificar el contenido escrito.")
         return f"Archivo creado y contenido verificado: {target} ({len(content)} bytes)"
     if family == "file.read":
         data = _read(target).decode("utf-8")

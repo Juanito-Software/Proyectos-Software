@@ -154,7 +154,7 @@ def build_planner_graph(config: OmniForgeConfig, memory=None, evaluator=None, *,
             prompt = SystemMessage(content=planner_system.content +
                                    "\n" + label + " -> ".join(safe))
         response: AIMessage = llm.invoke(
-            [prompt, HumanMessage(content=task_content)]
+            [prompt, *state.get("conversation", []), HumanMessage(content=task_content)]
         )
         steps = _parse_plan(response.content)
 
@@ -206,6 +206,8 @@ def build_planner_graph(config: OmniForgeConfig, memory=None, evaluator=None, *,
                 "error_count": 0,
                 "procedure_tools": state.get("procedure_tools",[]),
             }
+            if "conversation" in state:
+                agent_initial_state["conversation"] = state["conversation"]
             if "procedure_required" in state:
                 used = sum(step.get("dispatched", False) for step in state.get("action_trace", []))
                 agent_initial_state["procedure_required"] = state["procedure_required"][used:]
@@ -262,7 +264,7 @@ def build_planner_graph(config: OmniForgeConfig, memory=None, evaluator=None, *,
             response_content = agent_conclusion.group(1).strip() if agent_conclusion else body
         else:
             prompt = _synthesizer_prompt(state["task"], state["results"])
-            response_content = llm.invoke([HumanMessage(content=prompt)]).content
+            response_content = llm.invoke([*state.get("conversation", []), HumanMessage(content=prompt)]).content
 
         response = AIMessage(content=response_content)
 

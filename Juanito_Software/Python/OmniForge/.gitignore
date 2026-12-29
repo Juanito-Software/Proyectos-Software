@@ -2,3 +2,5 @@
 /memory/*.db-shm
 /memory/*.db-wal
 /memory/avisos/
+/memory/projects/
+/memory/projects.json

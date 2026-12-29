@@ -146,7 +146,7 @@ def _build_agent_graph(
                 " -> ".join(prior) +
                 ". Use fresh arguments from the current task; observe results, adapt and avoid repeating unsafe actions.")
         messages_for_llm = (browser_messages(prompt, state) if profile == "browser"
-                            else [prompt] + list(state["messages"]))
+                            else [prompt, *state.get("conversation", []), *state["messages"]])
 
         # Hermes pattern: proba el LLM primario y luego cada fallback en orden.
         last_err: Exception | None = None
@@ -248,6 +248,8 @@ def _build_agent_graph(
     def check(state: AgentState):
         if profile == "browser":
             return verify_browser(state["task"], state["messages"])
+        if "conversation" in state and not state.get("action_trace"):
+            return "unverified", "Respuesta de conversación sin acciones verificadas."
         if not _action_tool_called(state["messages"]):
             return "failed", "Falta una acción requerida que haya tenido éxito."
         # Generic goals require dedicated validators; no claim of verified success.

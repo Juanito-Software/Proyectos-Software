@@ -19,9 +19,11 @@ class AgentState(TypedDict):
     action_trace: Annotated[list[dict], add]
     procedure_tools: NotRequired[list[str]]
     procedure_required: NotRequired[list[str]]
+    conversation: NotRequired[list]
 
 
 class PlannerState(TypedDict):
+    conversation: NotRequired[list]
     procedure_trace: NotRequired[list]
     action_trace: Annotated[list[dict], add]
     procedure_tools: NotRequired[list[str]]

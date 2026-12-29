@@ -99,6 +99,16 @@ class MemoryConfig:
 
 
 @dataclass
+class ProjectConfig:
+    root: Path
+    state_root: Path
+    manifest: Path
+    skills: str
+    retention_days: int
+    export_sessions: bool
+
+
+@dataclass
 class OmniForgeConfig:
     llm: LLMConfig = field(default_factory=LLMConfig)
     tools: ToolConfig = field(default_factory=ToolConfig)
@@ -108,6 +118,7 @@ class OmniForgeConfig:
     evaluator: EvaluatorConfig = field(default_factory=EvaluatorConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     memory: MemoryConfig = field(default_factory=MemoryConfig)
+    project: ProjectConfig | None = None
 
 
 # Instancia global — importar desde aquí
