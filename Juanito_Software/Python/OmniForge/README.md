@@ -19,7 +19,7 @@ Las próximas entregas del proyecto se registran en el [roadmap de OmniForge](..
 5. [Herramientas disponibles](#herramientas-disponibles)
 6. [Arquitectura](#arquitectura)
 7. [Skills (plugins de herramientas)](#skills-plugins-de-herramientas)
-8. [Memoria persistente](#memoria-persistente)
+8. [Memoria persistente](#memoria-persistente) y [sesiones por proyecto](#sesiones-y-perfiles-por-proyecto)
 9. [Cola, recuperación y scheduler](#cola-recuperación-y-scheduler)
 10. [Cambiar de modelo LLM](#cambiar-de-modelo-llm)
 11. [Añadir herramientas propias](#añadir-herramientas-propias)
@@ -58,6 +58,77 @@ Si quieres usar Claude, GPT o Gemini en lugar de Ollama, ve a la sección [Cambi
 
 ## Configuración
 
+### Política común de herramientas
+
+Para activar la política, guarda un JSON en una ubicación de confianza y
+establece `OMNIFORGE_TOOL_POLICY` con su ruta absoluta. Con el perfil activado,
+el agente, el planificador, los flujos y la reproducción de skills consultan
+la política antes del despacho. `--sin-skills` también conserva este control.
+
+```json
+{
+  "default": "proyecto",
+  "profiles": {
+    "proyecto": {
+      "roots": ["D:/Trabajo/Proyecto"],
+      "network": "deny",
+      "terminal": "deny",
+      "desktop": "deny",
+      "plugins": "deny",
+      "approval_ttl_seconds": 300,
+      "rules": {"file.write": "approval", "file.delete": "approval"}
+    }
+  },
+  "projects": {"D:/Trabajo/Proyecto": "proyecto"}
+}
+```
+
+Los valores de permiso son `allow`, `deny` y `approval`. La asignación de
+proyecto más específica se elige por el directorio de trabajo. Las raíces
+relativas se interpretan desde el proyecto asignado o, en el perfil
+predeterminado, desde la carpeta del JSON. Puedes usar `file.read`,
+`file.write`, `file.delete`, `directory.create`, `directory.list`, `system`
+y `text` en `rules`. Las escrituras del grafo y la creación dentro de un
+flujo comparten la regla `file.write`. La política protege también el código
+ejecutable, la configuración privada y el estado de OmniForge frente a
+escrituras desde herramientas.
+
+Cuando una operación necesita aprobación, consulta sus argumentos y decide
+desde la CLI. Después repite la tarea con los mismos valores.
+
+```powershell
+python main.py --listar-aprobaciones
+python main.py --ver-aprobacion ID
+python main.py --aprobar-herramienta ID
+python main.py --rechazar-herramienta ID
+python main.py --ver-auditoria-herramientas
+```
+
+La aprobación se consume una vez y queda vinculada a la herramienta, sus
+argumentos, el directorio, el punto de despacho y la versión de la política.
+El registro general audita decisiones sin incluir valores de argumentos.
+Los argumentos exactos de las solicitudes se guardan en la base local para
+que el operador pueda revisarlos. Los flujos lineales comprueban primero sus
+aprobaciones estáticas. En los pasos con datos dinámicos se solicita la
+aprobación cuando se conocen sus argumentos. El diario conserva los pasos
+finalizados si una autorización posterior detiene el flujo.
+
+Los perfiles con raíces, red o reglas de operación restringidas bloquean
+terminal, escritorio y plugins de efectos opacos. Un perfil de host de
+confianza usa `roots: []`, prescinde de `filesystem_root` y de reglas
+restrictivas, y configura `network: "allow"` junto con el permiso del dominio.
+Los proveedores de modelos y los plugins instalados
+forman parte del entorno de confianza. Sin el JSON configurado se mantiene
+el comportamiento local anterior.
+
+#### Aislamiento en Windows
+
+La política controla el despacho de OmniForge. El trabajador supervisado
+usa Job Objects en Windows para agrupar y terminar el árbol de procesos.
+El aislamiento de archivos y red requiere además un entorno con permisos
+y acceso a red acotados. El perfil restringido mantiene deshabilitadas
+las herramientas opacas mientras ese entorno esté pendiente. [Job Objects de Windows](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)
+
 ### Variables de entorno (`.env`)
 
 Crea un archivo `.env` en la raíz del proyecto. Es ignorado por git y cargado automáticamente al arrancar.
@@ -68,6 +139,7 @@ Crea un archivo `.env` en la raíz del proyecto. Es ignorado por git y cargado a
 # OPENAI_API_KEY=sk-...
 # GOOGLE_API_KEY=...
 # TESSERACT_CMD=C:\Program Files\Tesseract-OCR\tesseract.exe   # OCR (opcional)
+# OMNIFORGE_PROJECTS=D:/Configuracion/omniforge-projects.json
 ```
 
 ### `config.py` — ajustes globales
@@ -120,7 +192,8 @@ python main.py            # Planner multi-agente
 python main.py --solo     # agente único
 ```
 
-Escribe `exit` o pulsa `Ctrl+C` para salir.
+El primer mensaje abre una sesión y muestra su ID. Escribe `exit` o pulsa
+`Ctrl+C` para salir. Puedes continuar con `--reanudar-sesion ID`.
 
 ### Desde Python
 
@@ -348,6 +421,64 @@ La primera apertura importa en una transacción las tareas, los hechos, las suge
 
 `core/evaluator.py` registra cada tarea en `evaluations/evaluations.jsonl` (fallo, eficiencia, agentes) y cada `analyze_every` tareas analiza los patrones para generar un hint de mejora que se inyecta en el siguiente `plan()`.
 
+## Sesiones y perfiles por proyecto
+
+Registra los proyectos en `memory/projects.json` o indica una ruta absoluta
+con `OMNIFORGE_PROJECTS`. OmniForge elige el perfil del directorio registrado
+más específico al iniciar la CLI. Las rutas relativas del registro se
+interpretan desde el directorio del propio JSON.
+
+```json
+{
+  "projects": {
+    "D:/Trabajo/alfa": {
+      "model": "qwen3.5:9b",
+      "tool_policy": "politicas/alfa.json",
+      "skills": "auto",
+      "retention_days": 90,
+      "export_sessions": true
+    },
+    "D:/Trabajo/beta": {
+      "skills": "validate",
+      "retention_days": 30
+    }
+  }
+}
+```
+
+Cada perfil guarda sus sesiones, memoria, skills aprendidas, cola y
+programaciones en su propio directorio dentro de `memory/projects/`. Los
+plugins instalados siguen disponibles sujetos a la política. Si omites
+`tool_policy`, el perfil limita las operaciones de archivos a su raíz y
+deniega red, terminal, escritorio y plugins opacos. Una política explícita
+aplica sus propias reglas dentro del mismo alcance. Los directorios sin
+perfil siguen usando el almacén original.
+
+Desde el directorio del proyecto, ejecuta `main.py` mediante su ruta absoluta
+si está en otra carpeta.
+
+```powershell
+python main.py --nueva-sesion --solo --titulo "Pruebas del proyecto"
+python main.py --reanudar-sesion ID "Describe el resultado de la última prueba"
+python main.py --buscar-sesiones "resultado de prueba"
+python main.py --listar-sesiones
+python main.py --ver-sesion ID
+python main.py --exportar-sesion ID > sesion.json
+```
+
+Sin texto tras el ID, `--reanudar-sesion` abre el modo interactivo. La sesión
+conserva su directorio, modo y modelo, e incorpora los turnos recientes como
+contexto. Al reanudarla se aplican la política vigente y las skills que estén
+disponibles en el perfil. Si el proceso se interrumpió durante un turno, la
+pregunta queda registrada y la sesión continúa con una petición nueva.
+
+La búsqueda FTS5 indexa preguntas y respuestas. `retention_days` elimina
+del historial y del índice las sesiones inactivas al consultar el almacén.
+El valor predeterminado es 90 días y `0` conserva el historial sin caducidad.
+La retención de sesiones se aplica a la conversación. La memoria de tareas y
+los checkpoints tienen su propio almacenamiento. `export_sessions` controla
+el comando de exportación JSON.
+
 ## Cola, recuperación y scheduler
 
 El modo solo y el planificador guardan checkpoints de LangGraph en `memory/agent_checkpoints.db`. Cada invocación del grafo imprime un identificador. Los checkpoints incluyen mensajes y resultados de herramientas. Los flujos deterministas registran sus operaciones en el diario de workflows.
@@ -360,14 +491,49 @@ python main.py --ver-tarea ID
 python main.py --ver-checkpoint ID
 python main.py --ver-ejecucion ID
 python main.py --cancelar-tarea ID
+python main.py --estado-trabajador
 ```
 
-La cola conserva el directorio desde el que se encoló la tarea. El trabajador elige primero la prioridad más alta y conserva el orden de entrada entre tareas con la misma prioridad. `--cancelar-tarea` descarta trabajos pendientes o en revisión. `--ver-tarea` muestra el resultado del trabajo y distingue un resultado verificado de uno sin verificar.
+La cola conserva el directorio desde el que se encoló la tarea. El trabajador elige primero la prioridad más alta y conserva el orden de entrada entre tareas con la misma prioridad. Cada tarea tiene un plazo total de 300 segundos por defecto. Usa `--plazo SEGUNDOS` al encolar o programar para ajustarlo.
+
+`--cancelar-tarea` descarta trabajos pendientes o en revisión y solicita la parada de trabajos activos. Antes de despachar una nueva operación, el proceso de la tarea comprueba si recibió una parada. Si queda bloqueado, el supervisor le da un margen breve y termina su árbol de procesos. En Windows, el supervisor asigna el proceso a un Job Object antes de arrancar la tarea. `--estado-trabajador` muestra el latido y el PID supervisado. `--ver-tarea` incluye el plazo, las transiciones y el resultado. Una parada tras iniciar operaciones con efectos deja el trabajo en `review`. [Job Objects de Windows](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)
+
+### Revertir un cambio de archivo
+
+Usa el ID de la cola o el que aparece como `[Tarea]` en una ejecución directa.
+El listado muestra un identificador por cambio y la vista previa compara el
+contenido actual con la versión anterior. Para archivos binarios, muestra las
+huellas y los metadatos de ambas versiones. Ejecuta la restauración desde el
+directorio de la tarea original.
+
+```powershell
+python main.py --listar-cambios ID_TAREA
+python main.py --ver-cambio ID_CAMBIO
+python main.py --restaurar-archivo ID_CAMBIO
+python main.py --ver-aprobacion ID_APROBACION
+python main.py --aprobar-herramienta ID_APROBACION
+python main.py --restaurar-archivo ID_CAMBIO
+```
+
+La restauración comprueba el estado actual antes de aplicar el cambio, incluso
+después de conceder la aprobación. Una edición, eliminación o sustitución
+posterior produce un conflicto. Se aplica la política vigente y se exige una
+aprobación por cambio, también en proyectos sin política configurada. Si la
+tarea creó el archivo, la reversión lo elimina. Si lo borró, recupera sus bytes.
+La operación actúa sobre el archivo de trabajo y conserva el índice y el historial de Git.
+
+El diario SQLite conserva los últimos 128 cambios, con un máximo de 1 MiB por
+versión previa. Cubre `write_file`, `delete_file` y la creación directa desde
+skills y flujos. Los cambios de herramientas opacas como terminal, escritorio
+y plugins ZIP quedan fuera del diario. Los archivos que superen el límite y
+las operaciones interrumpidas sin resultado registrado no se pueden restaurar
+automáticamente.
 
 Al arrancar de nuevo el trabajador, reconcilia los trabajos activos. Si el checkpoint tiene un resultado final, lo recupera. Si quedó pendiente una inferencia previa a cualquier acción externa, continúa desde ese checkpoint. Los pasos con efectos inciertos quedan en `review`. En un flujo determinista, `--ver-ejecucion` muestra qué pasos están verificados, pendientes o inciertos. Comprueba los efectos antes de repetir una tarea en revisión.
 
 ```powershell
 python main.py --programar "Consulta los procesos en ejecución" --en "2027-01-15T09:00:00+01:00" --cada 86400 --prioridad 10 --solo
+python main.py --programar "Prepara el informe" --a-las 09:00 --zona Europe/Madrid --dias 12345 --plazo 180
 python main.py --scheduler
 python main.py --listar-programaciones
 python main.py --ver-programacion ID
@@ -378,7 +544,16 @@ python main.py --cancelar-programacion ID
 
 Omite `--cada` para una sola ejecución. El scheduler guarda las fechas en UTC y encola los trabajos al vencer. Si pierde varios intervalos mientras está detenido, consolida el retraso en la última ocurrencia vencida. Una programación recurrente espera si tiene una tarea pendiente, activa o en revisión. Pausar o cancelar una programación afecta a futuras ocurrencias. Los trabajos ya encolados se gestionan por su propio ID.
 
+Usa `--a-las HH:MM --zona ZONA_IANA` para conservar la hora local aunque cambie el desfase UTC. `--dias` es opcional y acepta los dígitos del 1 (lunes) al 7 (domingo). El calendario omite una hora local inexistente y usa la primera ocurrencia cuando una hora se repite. [Zonas IANA de Python](https://docs.python.org/3/library/zoneinfo.html)
+
 `--scheduler` mantiene activo el proceso que comprueba vencimientos y trabaja la cola. `--tick-scheduler` solo encola las ocurrencias vencidas. Para ejecución desatendida, se puede iniciar `main.py --scheduler` con el Programador de tareas de Windows usando el Python del entorno virtual. Las programaciones y los trabajos se conservan al cerrar el proceso.
+
+El estado final y su aviso se registran en la misma transacción. El trabajador reintenta los avisos pendientes al arrancar y después de cada tarea. Los publica como `memory/avisos/<ID>.json`. Un fallo de entrega queda registrado en el aviso y el trabajo conserva su resultado.
+
+```powershell
+python main.py --listar-avisos
+python main.py --entregar-avisos
+```
 
 Consulta la sintaxis de condiciones, colecciones y procedimientos observados en [Skills procedurales](SKILLS_PROCEDURALES.md#flujos-estructurados-y-programas-observados).
 

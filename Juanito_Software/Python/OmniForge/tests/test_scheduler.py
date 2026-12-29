@@ -104,7 +104,7 @@ def test_programacion_cli_ejecuta_el_flujo_desde_el_directorio_original(tmp_path
     _scheduler_command(["--tick-scheduler"])
     queue = queue_for(CONFIG)
     job_id = Scheduler(queue).inspect(schedule_id)["occurrences"][0]["job_id"]
-    assert work_queue(queue) == 1
+    assert work_queue(queue, supervised=False) == 1
     assert queue.inspect(job_id)["state"] == "completed"
     assert (origin / "datos.txt").is_file()
     assert not (worker / "datos.txt").exists()

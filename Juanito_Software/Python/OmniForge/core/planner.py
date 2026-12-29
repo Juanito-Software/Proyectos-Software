@@ -21,6 +21,8 @@ from core.browser_contract import select_profile
 from core.state import AgentState, PlannerState
 from core.agents import REGISTRY, build_agent
 from config import OmniForgeConfig
+from core.tool_policy import PolicyBlocked
+from core.task_control import TaskStopped, check_cancelled
 
 
 # ── Prompts ──────────────────────────────────────────────────────────────────
@@ -152,7 +154,7 @@ def build_planner_graph(config: OmniForgeConfig, memory=None, evaluator=None, *,
             prompt = SystemMessage(content=planner_system.content +
                                    "\n" + label + " -> ".join(safe))
         response: AIMessage = llm.invoke(
-            [prompt, HumanMessage(content=task_content)]
+            [prompt, *state.get("conversation", []), HumanMessage(content=task_content)]
         )
         steps = _parse_plan(response.content)
 
@@ -172,6 +174,7 @@ def build_planner_graph(config: OmniForgeConfig, memory=None, evaluator=None, *,
 
     def execute_step(state: PlannerState) -> dict:
         """Invoca el agente del paso actual y recoge su resultado."""
+        check_cancelled()
         idx = state["plan_step"]
         step = state["plan"][idx]
         agent_name = step["agent"]
@@ -203,6 +206,8 @@ def build_planner_graph(config: OmniForgeConfig, memory=None, evaluator=None, *,
                 "error_count": 0,
                 "procedure_tools": state.get("procedure_tools",[]),
             }
+            if "conversation" in state:
+                agent_initial_state["conversation"] = state["conversation"]
             if "procedure_required" in state:
                 used = sum(step.get("dispatched", False) for step in state.get("action_trace", []))
                 agent_initial_state["procedure_required"] = state["procedure_required"][used:]
@@ -221,6 +226,8 @@ def build_planner_graph(config: OmniForgeConfig, memory=None, evaluator=None, *,
                     if (len(state["plan"]) == 1 and agent_name == "researcher"
                             and subtask == state["task"]):
                         trace = [m for m in msgs if getattr(m,"type","") == "tool"]
+            except (PolicyBlocked, TaskStopped):
+                raise
             except Exception as e:
                 result = f"ERROR en {agent_name}: {e}"
 
@@ -257,7 +264,7 @@ def build_planner_graph(config: OmniForgeConfig, memory=None, evaluator=None, *,
             response_content = agent_conclusion.group(1).strip() if agent_conclusion else body
         else:
             prompt = _synthesizer_prompt(state["task"], state["results"])
-            response_content = llm.invoke([HumanMessage(content=prompt)]).content
+            response_content = llm.invoke([*state.get("conversation", []), HumanMessage(content=prompt)]).content
 
         response = AIMessage(content=response_content)
 

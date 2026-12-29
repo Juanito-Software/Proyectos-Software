@@ -12,12 +12,15 @@ import sqlite3
 import sys
 import time
 from contextlib import chdir, nullcontext
+from dataclasses import replace
+from pathlib import Path
 from uuid import uuid4
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from config import CONFIG
+from core.projects import resolve_project, skill_policy_for
 
 # Configurar la salida de consola para admitir Unicode.
 for stream in (sys.stdout, sys.stderr):
@@ -109,16 +112,26 @@ def run(task: str, *, solo: bool, graph, memory, evaluator, logger, skill_policy
 
 
 def _run_task(task, *, solo, graph, memory, logger, skill_policy, execution_id=None,
-              resume=False):
+              resume=False, conversation=None):
     """
     Ejecuta una tarea y devuelve la respuesta final.
     Recibe los objetos ya inicializados — no los crea internamente.
     """
+    from core.file_rollback import track_task
     from core.procedures import handle_admin_task
+    from core.skill_intents import admin_request
+    from core.task_control import before_effect, check_cancelled
+
+    check_cancelled()
+    if not resume and admin_request(task):
+        before_effect()
     admin = None if resume else handle_admin_task(CONFIG,task)
     if admin is not None:
         return admin, "error" if admin.startswith("Error:") else "done"
     mode = "solo" if solo else "planner"
+    if execution_id is None:
+        execution_id = uuid4().hex
+        print(f"[Tarea] {execution_id}", flush=True)
 
     if logger:
         logger.session_start(task, mode)
@@ -126,11 +139,13 @@ def _run_task(task, *, solo, graph, memory, logger, skill_policy, execution_id=N
     if CONFIG.agent.verbose:
         print(f"\n[OmniForge] Tarea ({mode}): {task}\n{'─' * 60}")
 
-    initial_state = None if resume else (
-        _build_agent_initial_state(task, memory)
-        if solo
-        else _build_planner_initial_state(task)
-    )
+    def build_initial(request):
+        state = _build_agent_initial_state(request, memory) if solo else _build_planner_initial_state(request)
+        if conversation is not None:
+            state["conversation"] = list(conversation)
+        return state
+
+    initial_state = None if resume else build_initial(task)
 
     callbacks = [logger] if logger else []
     t0 = time.monotonic()
@@ -139,26 +154,25 @@ def _run_task(task, *, solo, graph, memory, logger, skill_policy, execution_id=N
         runtime = RunnableConfig(callbacks=callbacks, recursion_limit=4 * CONFIG.agent.max_iterations + 10)
 
         def force_skill(steps, request):
-            state = _build_agent_initial_state(request, memory) if solo else _build_planner_initial_state(request)
+            state = build_initial(request)
             initial_state.update(state, procedure_tools=steps, procedure_required=steps)
 
         def invoke_graph():
             if isinstance(getattr(graph, "checkpointer", None), BaseCheckpointSaver):
-                thread_id = execution_id or uuid4().hex
-                print(f"[Checkpoint] {thread_id}", flush=True)
+                print(f"[Checkpoint] {execution_id}", flush=True)
                 return graph.invoke(
-                    initial_state, config={**runtime, "configurable": {"thread_id": thread_id}},
+                    initial_state, config={**runtime, "configurable": {"thread_id": execution_id}},
                     durability="sync",
                 )
             return graph.invoke(initial_state, config=runtime)
 
-        final_state = invoke_graph() if resume else run_with_skills(
-            task, mode, invoke_graph, CONFIG, runtime, skill_policy,
-            guide=lambda steps: initial_state.update(procedure_tools=steps), execution_id=execution_id,
-            force_guide=force_skill,
-        )
+        with track_task(CONFIG, execution_id):
+            final_state = invoke_graph() if resume else run_with_skills(
+                task, mode, invoke_graph, CONFIG, runtime, skill_policy,
+                guide=lambda steps: initial_state.update(procedure_tools=steps), execution_id=execution_id,
+                force_guide=force_skill,
+            )
     except Exception as exc:
-        from langchain_core.messages import AIMessage
         final_state = {"status": "error", "messages": [AIMessage(content=f"Error: {type(exc).__name__}: {exc}")]}
     elapsed_ms = int((time.monotonic() - t0) * 1000)
 
@@ -197,6 +211,32 @@ def _response(state):
     return response, state.get("status") or "unverified"
 
 
+def _checkpoint_result(checkpoint):
+    if checkpoint is not None:
+        values = checkpoint.checkpoint["channel_values"]
+        if values.get("status") in ("done", "error", "unverified"):
+            return _response(values)
+    return None
+
+
+def _finished_workflow(entry):
+    if entry["state"] == "completed":
+        return f"Flujo verificado: {len(entry['steps'])} pasos registrados en el diario.", "done"
+    return None
+
+
+def _read_finished_job(job):
+    from core.agent_checkpoints import open_checkpoints
+    from core.run_journal import journal_for
+
+    with open_checkpoints(CONFIG) as saver:
+        checkpoint = saver.get_tuple({"configurable": {"thread_id": job.id}})
+    if checkpoint is not None:
+        return _checkpoint_result(checkpoint)
+    journal = journal_for(CONFIG)
+    return _finished_workflow(journal.inspect(job.id)) if journal.contains(job.id) else None
+
+
 def _reconcile_job(saver, job, get_graph):
     """Reconcilia un resultado final o determina si puede continuar la inferencia."""
     runtime = {"configurable": {"thread_id": job.id}}
@@ -207,16 +247,16 @@ def _reconcile_job(saver, job, get_graph):
         journal = journal_for(CONFIG)
         if journal.contains(job.id):
             entry = journal.inspect(job.id)
-            if entry["state"] == "completed":
-                verified = len(entry["steps"])
-                return f"Flujo verificado: {verified} pasos registrados en el diario.", "done"
+            finished = _finished_workflow(entry)
+            if finished:
+                return finished
             if entry["state"] == "running":
                 journal.finish(job.id, "interrupted", "WorkerRestart")
             return f"Flujo interrumpido o fallido. Revisa los pasos del diario {job.id}.", "review"
         return "No hay checkpoint del agente. Comprueba los efectos y el diario de skills.", "review"
-    values = checkpoint.checkpoint["channel_values"]
-    if values.get("status") in ("done", "error", "unverified"):
-        return _response(values)
+    finished = _checkpoint_result(checkpoint)
+    if finished:
+        return finished
 
     state = get_graph(job).get_state(runtime)
     if state.values.get("status") in ("done", "error", "unverified") and not state.next:
@@ -228,50 +268,74 @@ def _reconcile_job(saver, job, get_graph):
     return "Paso incierto: " + (", ".join(state.next) or "desconocido") + ". Comprueba sus efectos.", "review"
 
 
-def work_queue(queue, *, limit=None):
-    """Consume trabajos por prioridad y orden de llegada."""
+def _execute_queued_job(job, recover):
+    """Ejecuta un trabajo dentro de su proceso y devuelve su resultado."""
     from core.agent_checkpoints import open_checkpoints
     from core.browser_contract import select_profile
+    from core.task_control import check_cancelled
     from tools.browser import close_browser_session
 
+    try:
+        check_cancelled()
+        memory, evaluator, logger = _init_memory(), _init_evaluator(), _init_logger()
+        with open_checkpoints(CONFIG) as saver, chdir(job.workspace) if job.workspace else nullcontext():
+            graph = None
+
+            def get_graph(job):
+                nonlocal graph
+                if graph is None:
+                    profile = select_profile(job.task) if job.solo else "general"
+                    graph = _init_graph(job.solo, memory, evaluator, profile, checkpointer=saver)
+                return graph
+
+            result = _reconcile_job(saver, job, get_graph) if recover else None
+            if result is not None:
+                return result
+            return _run_task(job.task, solo=job.solo, graph=get_graph(job), memory=memory, logger=logger,
+                             skill_policy=skill_policy_for(CONFIG, job.skill_policy), execution_id=job.id, resume=recover)
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}", "review" if recover else "error"
+    finally:
+        close_browser_session()
+
+
+def work_queue(queue, *, limit=None, execute=_execute_queued_job, supervised=True):
+    """Consume trabajos y reintenta los avisos pendientes al arrancar."""
+    from core.task_notices import deliver
+    from core.task_supervision import supervise
+
     processed = 0
-    memory = _init_memory()
-    evaluator = _init_evaluator()
-    logger = _init_logger()
-    graphs = {}
-    with queue.worker(), open_checkpoints(CONFIG) as saver:
-        def get_graph(job):
-            profile = select_profile(job.task) if job.solo else "general"
-            key = job.solo, profile
-            if key not in graphs:
-                graphs[key] = _init_graph(job.solo, memory, evaluator, profile, checkpointer=saver)
-            return graphs[key]
+    with queue.worker():
+        queue.heartbeat("idle")
 
         def process(job, recover=False):
-            try:
-                try:
-                    with chdir(job.workspace) if job.workspace else nullcontext():
-                        result = _reconcile_job(saver, job, get_graph) if recover else None
-                        if result is None:
-                            result = _run_task(
-                                job.task, solo=job.solo, graph=get_graph(job), memory=memory, logger=logger,
-                                skill_policy=job.skill_policy, execution_id=job.id, resume=recover,
-                            )
-                        response, outcome = result
-                except Exception as exc:
-                    response = f"Error: {type(exc).__name__}: {exc}"
-                    outcome = "review" if recover else "error"
+            finished = _read_finished_job(job) if recover and supervised else None
+            if finished:
+                response, outcome = finished
+                state = "failed" if outcome == "error" else "completed"
+            elif supervised:
+                state, response, outcome = supervise(queue, job, CONFIG, execute, recover=recover)
+            else:
+                response, outcome = execute(job, recover)
                 state = {"error": "failed", "review": "review"}.get(outcome, "completed")
-                queue.finish(job.id, state, response, outcome)
-            finally:
-                close_browser_session()
+            if state == "review":
+                from core.run_journal import journal_for
 
-        for job in queue.running():
-            process(job, recover=True)
-            processed += 1
-        while (limit is None or processed < limit) and (job := queue.claim()) is not None:
-            process(job)
-            processed += 1
+                journal_for(CONFIG).interrupt_if_running(job.id, outcome)
+            queue.finish(job.id, state, response, outcome)
+            queue.heartbeat("idle")
+            deliver(queue)
+
+        try:
+            deliver(queue)
+            for job in queue.running():
+                process(job, recover=True)
+                processed += 1
+            while (limit is None or processed < limit) and (job := queue.claim()) is not None:
+                process(job)
+                processed += 1
+        finally:
+            queue.heartbeat("stopped")
     return processed
 
 
@@ -279,7 +343,8 @@ def _queue_command(args):
     import argparse
     import json
 
-    from core.task_queue import queue_for
+    from core.task_notices import deliver, list_notices
+    from core.task_queue import DEFAULT_TIMEOUT, queue_for
 
     parser = argparse.ArgumentParser(description="Cola persistente de OmniForge")
     commands = parser.add_mutually_exclusive_group(required=True)
@@ -288,25 +353,37 @@ def _queue_command(args):
     commands.add_argument("--listar-tareas", action="store_true")
     commands.add_argument("--ver-tarea", metavar="ID")
     commands.add_argument("--cancelar-tarea", metavar="ID")
+    commands.add_argument("--estado-trabajador", action="store_true")
+    commands.add_argument("--listar-avisos", action="store_true")
+    commands.add_argument("--entregar-avisos", action="store_true")
     parser.add_argument("--solo", action="store_true")
     parser.add_argument("--prioridad", type=int)
+    parser.add_argument("--plazo", type=int, metavar="SEGUNDOS")
     skills = parser.add_mutually_exclusive_group()
     skills.add_argument("--sin-skills", action="store_const", const="off", dest="policy")
     skills.add_argument("--validar-skill", action="store_const", const="validate", dest="policy")
     options = parser.parse_args(args)
-    if not options.encolar and (options.solo or options.policy or options.prioridad is not None):
-        parser.error("--solo, --prioridad y las opciones de skills requieren --encolar.")
+    if not options.encolar and (options.solo or options.policy or
+                                any(value is not None for value in (options.prioridad, options.plazo))):
+        parser.error("--solo, --prioridad, --plazo y las opciones de skills requieren --encolar.")
 
     queue = queue_for(CONFIG)
     if options.encolar:
         print(queue.enqueue(" ".join(options.encolar), solo=options.solo,
-                            skill_policy=options.policy or "auto", priority=options.prioridad or 0))
+                            skill_policy=skill_policy_for(CONFIG, options.policy), priority=options.prioridad or 0,
+                            timeout_seconds=DEFAULT_TIMEOUT if options.plazo is None else options.plazo))
     elif options.trabajar_cola:
         print(f"Tareas procesadas: {work_queue(queue)}")
     elif options.listar_tareas:
         print(json.dumps(queue.recent(), ensure_ascii=False, indent=2))
     elif options.ver_tarea:
         print(json.dumps(queue.inspect(options.ver_tarea), ensure_ascii=False, indent=2))
+    elif options.estado_trabajador:
+        print(json.dumps(queue.worker_status(), ensure_ascii=False, indent=2))
+    elif options.listar_avisos:
+        print(json.dumps(list_notices(queue), ensure_ascii=False, indent=2))
+    elif options.entregar_avisos:
+        print(f"Avisos entregados: {deliver(queue)}")
     else:
         print(queue.cancel(options.cancelar_tarea))
 
@@ -317,7 +394,7 @@ def _scheduler_command(args):
     from datetime import datetime
 
     from core.scheduler import Scheduler
-    from core.task_queue import WorkerBusy, queue_for
+    from core.task_queue import DEFAULT_TIMEOUT, WorkerBusy, queue_for
 
     parser = argparse.ArgumentParser(description="Programaciones persistentes de OmniForge")
     commands = parser.add_mutually_exclusive_group(required=True)
@@ -329,26 +406,39 @@ def _scheduler_command(args):
     commands.add_argument("--cancelar-programacion", metavar="ID")
     commands.add_argument("--tick-scheduler", action="store_true")
     commands.add_argument("--scheduler", action="store_true")
-    parser.add_argument("--en", metavar="FECHA_ISO")
+    schedule_time = parser.add_mutually_exclusive_group()
+    schedule_time.add_argument("--en", metavar="FECHA_ISO")
+    schedule_time.add_argument("--a-las", metavar="HH:MM")
+    parser.add_argument("--zona", metavar="ZONA_IANA")
+    parser.add_argument("--dias", metavar="DÍAS_ISO", help="Dígitos del 1 (lunes) al 7 (domingo).")
     parser.add_argument("--cada", type=int, metavar="SEGUNDOS")
     parser.add_argument("--prioridad", type=int)
+    parser.add_argument("--plazo", type=int, metavar="SEGUNDOS")
     parser.add_argument("--solo", action="store_true")
     skills = parser.add_mutually_exclusive_group()
     skills.add_argument("--sin-skills", action="store_const", const="off", dest="policy")
     skills.add_argument("--validar-skill", action="store_const", const="validate", dest="policy")
     options = parser.parse_args(args)
-    if options.programar and not options.en:
-        parser.error("--programar requiere --en con fecha y zona horaria.")
+    if options.programar and not (options.en or options.a_las):
+        parser.error("--programar requiere --en o --a-las con --zona.")
+    if options.a_las and (not options.zona or options.cada is not None):
+        parser.error("--a-las requiere --zona y es incompatible con --cada.")
+    if not options.a_las and (options.zona is not None or options.dias is not None):
+        parser.error("--zona y --dias requieren --a-las.")
     if not options.programar and (options.solo or options.policy or
-                                  any(value is not None for value in (options.en, options.cada, options.prioridad))):
-        parser.error("--en, --cada, --prioridad, --solo y las opciones de skills requieren --programar.")
+                                  any(value is not None for value in (
+                                      options.en, options.a_las, options.cada, options.prioridad, options.plazo,
+                                  ))):
+        parser.error("Las opciones de programación requieren --programar.")
 
     queue = queue_for(CONFIG)
     scheduler = Scheduler(queue)
     if options.programar:
         schedule_id = scheduler.create(
-            " ".join(options.programar), datetime.fromisoformat(options.en), interval=options.cada,
-            solo=options.solo, skill_policy=options.policy or "auto", priority=options.prioridad or 0,
+            " ".join(options.programar), datetime.fromisoformat(options.en) if options.en else None,
+            interval=options.cada, local_time=options.a_las, zone=options.zona, weekdays=options.dias or "1234567",
+            solo=options.solo, skill_policy=skill_policy_for(CONFIG, options.policy), priority=options.prioridad or 0,
+            timeout_seconds=DEFAULT_TIMEOUT if options.plazo is None else options.plazo,
         )
         print(schedule_id)
     elif options.listar_programaciones:
@@ -380,25 +470,49 @@ def _scheduler_command(args):
         print(state)
 
 
-def interactive(solo: bool = False, skill_policy="auto"):
+def interactive(solo: bool = False, skill_policy="auto", *, session_id=None, single_task=None,
+                base_config=None):
     from core.agent_checkpoints import open_checkpoints
+    from core.sessions import SessionStore
 
-    with open_checkpoints(CONFIG) as saver:
-        _interactive(solo, skill_policy, saver)
+    store = SessionStore(CONFIG)
+    if session_id is None:
+        with open_checkpoints(CONFIG) as saver:
+            _interactive(solo, skill_policy, saver, store)
+        return
+    session = store.get(session_id)
+    workspace = Path(session["workspace"])
+    if (workspace.resolve(strict=True) != workspace or
+            (CONFIG.project and not workspace.is_relative_to(CONFIG.project.root))):
+        raise ValueError("El directorio guardado ya no pertenece al proyecto.")
+    if base_config is not None and resolve_project(base_config, workspace).project != CONFIG.project:
+        raise ValueError("El directorio guardado ahora corresponde a otro perfil de proyecto.")
+    if CONFIG.llm.provider != session["provider"]:
+        raise ValueError("El proveedor configurado difiere del que se usó al iniciar la sesión.")
+    original_model = CONFIG.llm
+    CONFIG.llm = replace(CONFIG.llm, model=session["model"])
+    try:
+        with chdir(workspace), open_checkpoints(CONFIG) as saver:
+            _interactive(bool(session["solo"]), skill_policy_for(CONFIG, session["skill_policy"]),
+                         saver, store, session_id, single_task)
+    finally:
+        CONFIG.llm = original_model
 
 
-def _interactive(solo, skill_policy, saver):
+def _interactive(solo, skill_policy, saver, store, session_id=None, single_task=None):
     """
     Bucle interactivo — escribe 'exit' para salir.
     Memory, evaluator, logger y graph se inicializan UNA sola vez.
     """
     mode = "agente único" if solo else "planner multi-agente"
-    print(f"OmniForge — modo interactivo ({mode}). Escribe 'exit' para salir.\n")
+    if single_task is None:
+        print(f"OmniForge — modo interactivo ({mode}). Escribe 'exit' para salir.\n")
+        if session_id:
+            print(f"[Sesión] {session_id}")
 
     memory = _init_memory()
     evaluator = _init_evaluator()
     logger = _init_logger()
-    graph = _init_graph(False, memory, evaluator, checkpointer=saver) if not solo else None
     graphs = {}
 
     # Registrar skill names en el logger para que las identifique en consola
@@ -408,6 +522,33 @@ def _interactive(solo, skill_policy, saver):
         if skill_map:
             skill_names = {t.name for tools in skill_map.values() for t in tools}
             logger.register_skills(skill_names)
+
+    def run_turn(task):
+        nonlocal session_id
+        if session_id is None:
+            session_id = store.create(task, str(Path.cwd()), solo=solo, skill_policy=skill_policy)["id"]
+            print(f"[Sesión] {session_id}", flush=True)
+
+        def execute(history, turn_id):
+            from core.browser_contract import select_profile
+            from core.procedures import handle_admin_task
+
+            admin = handle_admin_task(CONFIG, task)
+            if admin is not None:
+                return admin, "error" if admin.startswith("Error:") else "done"
+            profile = select_profile(task) if solo else "general"
+            if profile not in graphs:
+                graphs[profile] = _init_graph(solo, memory, evaluator, profile, checkpointer=saver)
+            conversation = [message for question, answer in history
+                            for message in (HumanMessage(content=question), AIMessage(content=answer))]
+            return _run_task(task, solo=solo, graph=graphs[profile], memory=memory, logger=logger,
+                             skill_policy=skill_policy, execution_id=turn_id, conversation=conversation)
+
+        return store.run_turn(session_id, task, execute)
+
+    if single_task is not None:
+        print(run_turn(single_task))
+        return
 
     while True:
         try:
@@ -422,20 +563,86 @@ def _interactive(solo, skill_policy, saver):
         if not task:
             continue
 
-        from core.procedures import handle_admin_task
-        admin = handle_admin_task(CONFIG,task)
-        if admin is not None:
-            print(admin)
-            continue
-        if solo:
-            from core.browser_contract import select_profile
-            profile = select_profile(task)
-            if profile not in graphs:
-                graphs[profile] = _init_graph(True, memory, evaluator, profile, checkpointer=saver)
-            graph = graphs[profile]
-        result = run(task, solo=solo, graph=graph, memory=memory,
-                     evaluator=evaluator, logger=logger, skill_policy=skill_policy)
-        print(f"\nRespuesta:\n{result}\n")
+        try:
+            print(f"\nRespuesta:\n{run_turn(task)}\n")
+        except ValueError as exc:
+            print(f"Error: {exc}")
+
+
+def _session_command(args, base_config):
+    import argparse
+    import json
+    from core.sessions import SessionStore
+
+    parser = argparse.ArgumentParser(description="Sesiones del proyecto activo")
+    commands = parser.add_mutually_exclusive_group(required=True)
+    commands.add_argument("--nueva-sesion", action="store_true")
+    commands.add_argument("--reanudar-sesion", nargs="+", metavar="ID [TEXTO]")
+    commands.add_argument("--listar-sesiones", action="store_true")
+    commands.add_argument("--buscar-sesiones", nargs="+", metavar="TEXTO")
+    commands.add_argument("--ver-sesion", metavar="ID")
+    commands.add_argument("--exportar-sesion", metavar="ID")
+    parser.add_argument("--titulo")
+    parser.add_argument("--solo", action="store_true")
+    skills = parser.add_mutually_exclusive_group()
+    skills.add_argument("--sin-skills", action="store_const", const="off", dest="policy")
+    skills.add_argument("--validar-skill", action="store_const", const="validate", dest="policy")
+    options = parser.parse_args(args)
+    if not options.nueva_sesion and (options.solo or options.titulo is not None or options.policy):
+        parser.error("--titulo, --solo y las opciones de skills requieren --nueva-sesion.")
+    if options.reanudar_sesion:
+        from tools.browser import close_browser_session
+
+        session_id, *text = options.reanudar_sesion
+        try:
+            interactive(session_id=session_id, single_task=" ".join(text) if text else None,
+                        base_config=base_config)
+        finally:
+            close_browser_session()
+        return
+    store = SessionStore(CONFIG)
+    if options.nueva_sesion:
+        result = store.create(options.titulo or "Sesión", str(Path.cwd()), solo=options.solo,
+                              skill_policy=skill_policy_for(CONFIG, options.policy))
+    elif options.listar_sesiones:
+        result = store.list()
+    elif options.buscar_sesiones:
+        result = store.search(" ".join(options.buscar_sesiones))
+    elif options.ver_sesion:
+        result = store.view(options.ver_sesion)
+    else:
+        result = store.export(options.exportar_sesion)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+def _approval_command(args):
+    import json
+    from core.tool_policy import store_for
+
+    option = args[0]
+    listings = ("--listar-aprobaciones", "--ver-auditoria-herramientas")
+    if len(args) != (1 if option in listings else 2):
+        raise ValueError(f"Uso: python main.py {option}" + ("" if option in listings else " ID"))
+    store = store_for(CONFIG)
+    if option == "--listar-aprobaciones":
+        result = store.recent()
+    elif option == "--ver-auditoria-herramientas":
+        result = store.audit_history()
+    elif option == "--ver-aprobacion":
+        result = store.inspect(args[1])
+    else:
+        result = {"id": args[1], "state": store.decide(args[1], option == "--aprobar-herramienta")}
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+def _rollback_command(args):
+    import json
+    from core.file_rollback import list_changes, preview, restore
+
+    commands = {"--listar-cambios": list_changes, "--ver-cambio": preview, "--restaurar-archivo": restore}
+    if len(args) != 2:
+        raise ValueError(f"Uso: python main.py {args[0]} ID")
+    print(json.dumps(commands[args[0]](CONFIG, args[1]), ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
@@ -443,6 +650,31 @@ if __name__ == "__main__":
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     args = sys.argv[1:]
+    base_config = replace(CONFIG)
+    try:
+        vars(CONFIG).update(vars(resolve_project(base_config)))
+    except (ValueError, OSError) as exc:
+        sys.exit(f"No se pudo cargar el perfil de proyecto: {exc}")
+    if args and args[0] in ("--nueva-sesion", "--reanudar-sesion", "--listar-sesiones",
+                            "--buscar-sesiones", "--ver-sesion", "--exportar-sesion"):
+        try:
+            _session_command(args, base_config)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            sys.exit(str(exc))
+        sys.exit(0)
+    if args and args[0] in ("--listar-cambios", "--ver-cambio", "--restaurar-archivo"):
+        try:
+            _rollback_command(args)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            sys.exit(str(exc))
+        sys.exit(0)
+    if args and args[0] in ("--listar-aprobaciones", "--ver-auditoria-herramientas", "--ver-aprobacion",
+                            "--aprobar-herramienta", "--rechazar-herramienta"):
+        try:
+            _approval_command(args)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            sys.exit(str(exc))
+        sys.exit(0)
     if args and args[0] in ("--programar", "--listar-programaciones", "--ver-programacion",
                             "--pausar-programacion", "--reanudar-programacion",
                             "--cancelar-programacion", "--tick-scheduler", "--scheduler"):
@@ -452,7 +684,8 @@ if __name__ == "__main__":
             sys.exit(str(exc))
         sys.exit(0)
     if args and args[0] in ("--encolar", "--trabajar-cola", "--listar-tareas",
-                            "--ver-tarea", "--cancelar-tarea"):
+                            "--ver-tarea", "--cancelar-tarea", "--estado-trabajador",
+                            "--listar-avisos", "--entregar-avisos"):
         try:
             _queue_command(args)
         except (ValueError, OSError, sqlite3.Error) as exc:
@@ -505,8 +738,8 @@ if __name__ == "__main__":
         sys.exit(0)
     if "--sin-skills" in args and "--validar-skill" in args:
         sys.exit("Elige --sin-skills o --validar-skill.")
-    skill_policy = ("off" if "--sin-skills" in args else
-                    "validate" if "--validar-skill" in args else "auto")
+    skill_policy = skill_policy_for(CONFIG, "off" if "--sin-skills" in args else
+                                    "validate" if "--validar-skill" in args else None)
     task_parts = [a for a in args if a not in ("--solo", "--keep-browser-open",
                                                "--sin-skills", "--validar-skill")]
 

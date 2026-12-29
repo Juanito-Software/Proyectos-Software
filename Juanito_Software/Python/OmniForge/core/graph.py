@@ -21,6 +21,8 @@ from core.state import AgentState
 from core.learned_trace import capture_step
 from core import generalized_program
 from config import OmniForgeConfig
+from core.tool_policy import authorize
+from core.task_control import check_cancelled
 
 
 OMNIFORGE_PROMPT = """You are OmniForge, an autonomous agent that fully controls a PC.
@@ -104,8 +106,9 @@ def _build_agent_graph(
             elif fn is None:
                 content = f"ERROR: herramienta '{name}' no encontrada."
             else:
+                args = tc.get("args", {})
+                authorize(agent_config, name, args, "grafo")
                 try:
-                    args = tc.get("args", {})
                     before = generalized_program.prepare(agent_config, name, args)
                     dispatched = True
                     used += 1
@@ -127,6 +130,7 @@ def _build_agent_graph(
 
     def reason(state: AgentState) -> AgentState:
         nonlocal llm_with_tools
+        check_cancelled()
         required = state.get("procedure_required")
         prior = [n for n in state.get("procedure_tools",[]) if n in _tool_map][:30]
         prompt = system_message
@@ -142,7 +146,7 @@ def _build_agent_graph(
                 " -> ".join(prior) +
                 ". Use fresh arguments from the current task; observe results, adapt and avoid repeating unsafe actions.")
         messages_for_llm = (browser_messages(prompt, state) if profile == "browser"
-                            else [prompt] + list(state["messages"]))
+                            else [prompt, *state.get("conversation", []), *state["messages"]])
 
         # Hermes pattern: proba el LLM primario y luego cada fallback en orden.
         last_err: Exception | None = None
@@ -244,6 +248,8 @@ def _build_agent_graph(
     def check(state: AgentState):
         if profile == "browser":
             return verify_browser(state["task"], state["messages"])
+        if "conversation" in state and not state.get("action_trace"):
+            return "unverified", "Respuesta de conversación sin acciones verificadas."
         if not _action_tool_called(state["messages"]):
             return "failed", "Falta una acción requerida que haya tenido éxito."
         # Generic goals require dedicated validators; no claim of verified success.

@@ -65,7 +65,7 @@ def test_trabajador_usa_el_id_de_la_cola_en_el_checkpoint(monkeypatch, tmp_path)
     monkeypatch.setattr(llm, "build_llm_list", lambda config: [Modelo()])
     queue = queue_for(CONFIG)
     job_id = queue.enqueue("Prepara un informe", solo=True, skill_policy="off")
-    assert work_queue(queue) == 1
+    assert work_queue(queue, supervised=False) == 1
     row = queue.inspect(job_id)
     assert row["state"] == "completed"
     assert row["outcome"] == "unverified"

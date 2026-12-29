@@ -8,6 +8,7 @@ from core.search_skills import parse_search, from_trace, replay
 from core.skill_store import SkillStore
 from core.learned_trace import learn_trace, guidance
 from core.skill_intents import describe, admin_request
+from core.tool_policy import authorize, PolicyBlocked
 
 
 def store_for(config):
@@ -59,8 +60,12 @@ def _run_web_skills(task, mode, invoke, config, callbacks, policy="auto", *, act
         action = "Validando" if row["state"] == "candidate" else "Reutilizando"
         print(f"[Skill] {action} {title} ({intent.goal}, v{row['version']})")
         try:
+            tool = "browser.play_first.youtube" if intent.play else "browser.search." + intent.site.lower()
+            authorize(config, tool, {"term": intent.term}, "skill")
             stored = json.loads(row["recipe"])
             summary = replay(intent,stored,callbacks)
+        except PolicyBlocked:
+            raise
         except Exception as exc:
             store.complete([row],mode,False)
             raise RuntimeError(f"Skill suspendida: {exc}. No se repetirá la tarea automáticamente.") from exc
@@ -146,6 +151,7 @@ def _try_direct(store,task,mode,config,callbacks, *, selected=None):
     # Once the execution starts, all outcomes are terminal for this invocation.
     # Do not retry through Qwen if a file may already have been created.
     try:
+        authorize(config, family, params, "skill")
         result = direct_skills.execute(config,family,params)
         success = True
     except Exception as exc:

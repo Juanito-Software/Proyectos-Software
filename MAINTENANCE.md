@@ -200,7 +200,7 @@ completadas y el catálogo permite invocar skills activas por intención o por
 nombre. El siguiente orden amplía esas capacidades y concreta las fases
 de autonomía operativa, autorización y control remoto del roadmap original.
 
-1. [ ] **Política común de herramientas y aprobaciones.** Aplicar una política
+1. [x] **Política común de herramientas y aprobaciones.** Aplicar una política
    externa al modelo antes de despachar llamadas del grafo, flujos y plugins.
    Definir perfiles por proyecto, rutas autorizadas y permisos de red, terminal
    y escritorio. Las aprobaciones sensibles quedan ligadas a una acción y a sus
@@ -210,7 +210,7 @@ de autonomía operativa, autorización y control remoto del roadmap original.
    [Aprobaciones de OpenClaw](https://docs.openclaw.ai/tools/exec-approvals)
    · [Aislamiento de OpenClaw](https://docs.openclaw.ai/sandboxing)
 
-2. [ ] **Supervisar tareas activas y programaciones.** Añadir latido del
+2. [x] **Supervisar tareas activas y programaciones.** Añadir latido del
    trabajador, plazo total por tarea, cancelación cooperativa y seguimiento
    del árbol de procesos. Persistir historial y eventos de finalización para
    que fallo de entrega y fallo de ejecución tengan estados distintos.
@@ -222,7 +222,7 @@ de autonomía operativa, autorización y control remoto del roadmap original.
    · [Entrega de resultados](https://docs.openclaw.ai/automation/cron-jobs/delivery)
    · [Cron de Hermes Agent](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/reference/cli-commands.md#hermes-cron)
 
-3. [ ] **Reversión de cambios de archivos.** Guardar una versión previa
+3. [x] **Reversión de cambios de archivos.** Guardar una versión previa
    acotada para las escrituras y eliminaciones autorizadas. Asociarla al ID de
    tarea y ofrecer vista previa, comparación y restauración bajo aprobación.
    **Aceptación.** El usuario puede recuperar un archivo concreto. Si lo
@@ -230,7 +230,7 @@ de autonomía operativa, autorización y control remoto del roadmap original.
    antes de restaurar. La operación conserva el historial Git del usuario.
    [Checkpoints y rollback de Hermes Agent](https://hermesagent.com/docs/user-guide/checkpoints-and-rollback)
 
-4. [ ] **Sesiones y perfiles por proyecto.** Conservar una conversación
+4. [x] **Sesiones y perfiles por proyecto.** Conservar una conversación
    reanudable con su directorio, modelo, política y skills. Indexar sus
    mensajes con FTS5 y separar el acceso a la memoria por proyecto. Añadir
    exportación y retención configurables. **Aceptación.** Una sesión se puede
@@ -455,6 +455,48 @@ de los proyectos).
   Se conserva el comportamiento del servidor.
 
 ---
+
+## 2026-12-29 — OmniForge: sesiones y perfiles por proyecto
+
+- [x] Sesiones y perfiles por proyecto (sesión Codex del 2026-12-29). La CLI
+  selecciona el perfil por directorio y conserva las conversaciones en SQLite
+  con búsqueda FTS5, exportación JSON y retención por inactividad.
+- Los perfiles mantienen separados la memoria, las skills aprendidas y el
+  estado de ejecución. Al reanudar, se recuperan el directorio, el modo y el
+  modelo de la sesión y se aplica la política vigente.
+- Se comprobó la búsqueda y la continuación desde procesos distintos en
+  ambos modos. Dos proyectos conservaron recuerdos y skills activas separados.
+
+## 2026-12-28 — OmniForge: reversión de archivos
+
+- [x] Reversión de cambios de archivos (sesión Codex del 2026-12-28).
+  Las escrituras y eliminaciones explícitas guardan versiones acotadas en SQLite
+  por ID de tarea. El operador puede listar los cambios, comparar la versión
+  anterior y restaurar un archivo con aprobación individual.
+- La restauración comprueba la política vigente y detecta si el archivo cambió
+  después de la tarea, incluso tras aprobar la reversión. Se comprobó la
+  recuperación de contenido anterior y el bloqueo frente a una edición posterior.
+
+## 2026-12-28 — OmniForge: supervisión de tareas y programaciones
+
+- [x] Supervisar tareas activas y programaciones (sesión Codex del 2026-12-28).
+  El trabajador registra latidos y aplica plazos y cancelaciones por tarea.
+  Cierra el árbol de procesos si la tarea sigue activa tras la cancelación
+  cooperativa y deja en revisión los efectos inciertos.
+- El historial y los avisos locales se guardan junto al cierre de la tarea.
+  Tras interrumpir y reiniciar el trabajador en Windows, un aviso pendiente
+  quedó entregado con una sola ejecución de la tarea.
+- El scheduler admite horarios locales con zona IANA y días de la semana.
+
+## 2026-12-28 — OmniForge: política de herramientas
+
+La CLI admite perfiles configurables por directorio de proyecto. El grafo,
+el planificador, los flujos y la reproducción de skills aplican la política
+antes de despachar efectos. Las aprobaciones locales caducan, se consumen
+una sola vez y quedan ligadas a los argumentos y a la versión de la política.
+Los flujos lineales comprueban las aprobaciones estáticas antes de su primera
+operación. El README registra la evaluación de Job Objects de Windows y
+los límites que requieren un ejecutor aislado.
 
 ## 2026-12-28 — OmniForge: ejecución persistente y flujos
 
