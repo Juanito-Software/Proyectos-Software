@@ -2,17 +2,16 @@
 import json
 import sqlite3
 import re
-from pathlib import Path
 from langchain_core.messages import AIMessage
 from core.search_skills import parse_search, from_trace, replay
-from core.skill_store import SkillStore
+from core.shared_skills import shared_store
 from core.learned_trace import learn_trace, guidance
 from core.skill_intents import describe, admin_request
 from core.tool_policy import authorize, PolicyBlocked
 
 
 def store_for(config):
-    return SkillStore(Path(config.memory.path).parent / "procedures.sqlite3")
+    return shared_store(config)
 
 
 def list_skills(config):
@@ -28,7 +27,7 @@ def list_skills(config):
     for row in rows:
         if current != row["skill"]:
             current = row["skill"]
-            print(f"{row['title']} ({current})")
+            print(f"{row['title']} ({current}) | {row['visibility']}")
         command = commands.get((current, row["goal"]))
         label = f" | /{command}" if command else ""
         print(f"  {row['goal']} | v{row['version']} | {row['state']} | "
@@ -413,6 +412,16 @@ def delete_skill(config,key):
 def rename_skill(config,key,title):
     store_for(config).rename(key,title)
     print(f"[Skill] Nombre actualizado: {key} | {title}")
+
+
+def privatize_skill(config, key):
+    store_for(config).set_private(key, True)
+    print(f"[Skill] Privada para el proyecto activo: {key}")
+
+
+def share_skill(config, key):
+    store_for(config).set_private(key, False)
+    print(f"[Skill] Compartida entre perfiles: {key}")
 
 
 def handle_admin_task(config,task):

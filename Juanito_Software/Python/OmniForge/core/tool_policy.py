@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from core.file_rollback import DATABASE as ROLLBACK_DATABASE
 from core.sessions import DATABASE as SESSION_DATABASE
+from core.shared_skills import DATABASE as SKILLS_DATABASE
 from core.task_control import before_effect, check_cancelled
 
 
@@ -128,7 +129,7 @@ def _profile(config, cwd):
         state = (db_path, memory, memory.with_suffix(".db"), memory.with_suffix(".embeddings.json"),
                  *(db_path.parent / name for name in (
                      "agent_checkpoints.db", "task_queue.db", "task_queue.worker.db",
-                     "workflow_runs.sqlite3", "procedures.sqlite3", ROLLBACK_DATABASE,
+                     "workflow_runs.sqlite3", "procedures.sqlite3", SKILLS_DATABASE, ROLLBACK_DATABASE,
                      SESSION_DATABASE, "sessions.worker.db",
                  )))
         protected = (path, _APP_DIR / ".env", db_path.parent / "avisos", *state,

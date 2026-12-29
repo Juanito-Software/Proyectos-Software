@@ -406,6 +406,28 @@ El modo `--solo` carga los plugins asignados a `coder` y los comunes en sus perf
 
 Para ver los comandos de las skills aprendidas y activas, ejecuta `python main.py --listar-skills`. Después puedes pegar `/CopiarArchivo entrada.txt copia.txt` en la sesión interactiva o pasar el comando como una tarea a la CLI. OmniForge también reconoce pedidos naturales como «Haz una copia de entrada.txt como copia.txt». Consulta las reglas de selección y más ejemplos en [Skills procedurales](SKILLS_PROCEDURALES.md#selección-semántica-y-comandos).
 
+### Skills compartidas y privadas
+
+Las skills aprendidas se comparten por defecto entre los perfiles de esta
+instalación. Los procedimientos existentes pasan a `memory/skills.db`,
+ignorado por Git, con sus identificadores e historial de validación. OmniForge
+conserva los almacenes anteriores y realiza esa migración una sola vez. Las
+skills siguen sujetas a la política de herramientas y a las preferencias de
+skills del proyecto donde se usan.
+
+Para cambiar la visibilidad, ejecuta el comando desde el directorio de un
+perfil registrado:
+
+```powershell
+python main.py --listar-skills
+python main.py --privatizar-skill ID_SKILL
+python main.py --compartir-skill ID_SKILL
+```
+
+Al privatizar una skill, su catálogo, comando y reutilización quedan
+disponibles únicamente en el perfil activo. Ese mismo perfil puede volver a
+compartirla. Puedes consultar su visibilidad con `--ver-skill ID_SKILL`.
+
 ---
 
 ## Memoria persistente
@@ -446,8 +468,9 @@ interpretan desde el directorio del propio JSON.
 }
 ```
 
-Cada perfil guarda sus sesiones, memoria, skills aprendidas, cola y
-programaciones en su propio directorio dentro de `memory/projects/`. Los
+Cada perfil guarda sus sesiones, memoria, cola y programaciones en su propio
+directorio dentro de `memory/projects/`. Las skills aprendidas pertenecen al
+[catálogo compartido](#skills-compartidas-y-privadas) con visibilidad por perfil. Los
 plugins instalados siguen disponibles sujetos a la política. Si omites
 `tool_policy`, el perfil limita las operaciones de archivos a su raíz y
 deniega red, terminal, escritorio y plugins opacos. Una política explícita
