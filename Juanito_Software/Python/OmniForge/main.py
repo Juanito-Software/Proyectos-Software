@@ -499,11 +499,33 @@ def interactive(solo: bool = False, skill_policy="auto", *, session_id=None, sin
         CONFIG.llm = original_model
 
 
+def _prompt_tool_approval(request):
+    import json
+
+    details = {"herramienta": request["tool"], "argumentos": request["args"]}
+    if "resolved_path" in request:
+        details["ruta"] = request["resolved_path"]
+    print(f"\n[Aprobación {request['id']}]")
+    print(json.dumps(details, indent=2), flush=True)
+    while True:
+        try:
+            answer = input("¿Aprobar esta llamada? [s/N] > ").strip().casefold()
+        except (KeyboardInterrupt, EOFError):
+            return None
+        if answer in ("s", "sí", "si"):
+            return True
+        if answer in ("", "n", "no"):
+            return False
+        print("Escribe «s» para aprobar o «n» para rechazar.")
+
+
 def _interactive(solo, skill_policy, saver, store, session_id=None, single_task=None):
     """
     Bucle interactivo — escribe 'exit' para salir.
     Memory, evaluator, logger y graph se inicializan UNA sola vez.
     """
+    from core.tool_policy import interactive_approvals
+
     mode = "agente único" if solo else "planner multi-agente"
     if single_task is None:
         print(f"OmniForge — modo interactivo ({mode}). Escribe 'exit' para salir.\n")
@@ -564,7 +586,9 @@ def _interactive(solo, skill_policy, saver, store, session_id=None, single_task=
             continue
 
         try:
-            print(f"\nRespuesta:\n{run_turn(task)}\n")
+            with interactive_approvals(_prompt_tool_approval):
+                response = run_turn(task)
+            print(f"\nRespuesta:\n{response}\n")
         except ValueError as exc:
             print(f"Error: {exc}")
 
@@ -650,7 +674,7 @@ if __name__ == "__main__":
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     args = sys.argv[1:]
-    base_config = replace(CONFIG)
+    base_config = replace(CONFIG, tools=replace(CONFIG.tools, restrict_outside_installation=True))
     try:
         vars(CONFIG).update(vars(resolve_project(base_config)))
     except (ValueError, OSError) as exc:

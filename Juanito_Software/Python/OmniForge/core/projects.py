@@ -9,6 +9,15 @@ from pathlib import Path
 from config import ProjectConfig
 
 
+_INSTALLATION = Path(__file__).resolve().parents[1]
+
+
+def restricted_workspace(config, cwd):
+    if config.project or (config.tools.restrict_outside_installation and cwd != _INSTALLATION):
+        return cwd
+    return None
+
+
 def resolve_project(config, cwd=None, manifest=None):
     """Separa el estado persistente sin mover el almacén anterior."""
     cwd = Path(cwd or Path.cwd()).resolve()
@@ -72,3 +81,20 @@ def skill_policy_for(config, requested=None):
     if "validate" in (preference, requested):
         return "validate"
     return "auto"
+
+
+def workspace_instruction(config):
+    cwd = Path.cwd().resolve()
+    workspace = restricted_workspace(config, cwd)
+    if workspace is None:
+        return ""
+    project = f"\nRaíz del perfil de proyecto: {config.project.root}." if config.project else ""
+    return (
+        f"\nCarpeta de trabajo autorizada: {workspace}.{project}\n"
+        f"Si el usuario dice «en la carpeta {workspace.name}», se refiere a la carpeta actual. "
+        "Para un archivo en esa carpeta, pasa solo su nombre y extensión, por ejemplo hola.txt. "
+        "Las rutas relativas parten de esa carpeta. Usa únicamente esa carpeta y sus subcarpetas. "
+        "Si la petición apunta a un destino exterior, informa del límite antes de llamar a una herramienta. "
+        "Para leer y escribir archivos, usa las herramientas de archivos disponibles. "
+        "Si pide un TXT sin nombre, elige un nombre descriptivo con extensión .txt.\n"
+    )

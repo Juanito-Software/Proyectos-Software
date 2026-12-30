@@ -20,6 +20,7 @@ from core.browser_contract import select_profile
 
 from core.state import AgentState, PlannerState
 from core.agents import REGISTRY, build_agent
+from core.projects import workspace_instruction
 from config import OmniForgeConfig
 from core.tool_policy import PolicyBlocked
 from core.task_control import TaskStopped, check_cancelled
@@ -121,7 +122,7 @@ def build_planner_graph(config: OmniForgeConfig, memory=None, evaluator=None, *,
     agent_list_text = "\n".join(
         f"- {name}: {entry['description']}" for name, entry in REGISTRY.items()
     )
-    planner_system = SystemMessage(content=_planner_prompt(agent_list_text))
+    planner_system = SystemMessage(content=_planner_prompt(agent_list_text) + workspace_instruction(config))
 
     # ── Nodos ─────────────────────────────────────────────────────────────────
 

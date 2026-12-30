@@ -39,6 +39,7 @@ class ToolConfig:
     browser_timeout_ms: int = 15000
     filesystem_root: Optional[str] = None   # None = sin restricción
     policy_path: Optional[str] = field(default_factory=lambda: os.getenv("OMNIFORGE_TOOL_POLICY"))
+    restrict_outside_installation: bool = False
 
 
 @dataclass

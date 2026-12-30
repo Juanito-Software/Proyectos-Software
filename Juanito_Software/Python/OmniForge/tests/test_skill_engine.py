@@ -24,6 +24,47 @@ def forbidden(*args,**kwargs):
 def execute(task, mode="solo", **kw):
     return run_with_skills(task,mode,forbidden,CONFIG,[],**kw)
 
+def test_txt_en_la_carpeta_actual_se_verifica_y_aprende_como_archivo(store, monkeypatch):
+    workspace = Path("Proyectos").resolve()
+    workspace.mkdir()
+    monkeypatch.chdir(workspace)
+    task = ("crea dentro de la carpeta proyectos en la ruta actual del entorno de trabajo "
+            " un txt de nombre prueba que diga hola mundo3")
+    first = execute(task, "planner")
+    assert first["status"] == "done"
+    assert "Archivo creado y contenido verificado" in first["messages"][-1].content
+    assert (workspace / "prueba.txt").read_bytes() == b"hola mundo3"
+    assert not (workspace / "proyectos").exists()
+    row, = store.list_current()
+    assert row["title"] == "Creación de archivos con contenido"
+    assert row["state"] == "candidate"
+    assert json.loads(row["recipe"])["steps"][0]["tool"] == "file.create.content"
+    assert "hola mundo3" not in row["recipe"] and "prueba.txt" not in row["recipe"]
+    second = execute('Crea un TXT llamado "Otro.TXT" con el contenido "Hola; Árbol."', "solo")
+    assert second["status"] == "done"
+    assert (workspace / "Otro.TXT").read_bytes() == "Hola; Árbol.".encode("utf-8")
+    active, = store.list_current()
+    assert active["skill"] == row["skill"] and active["state"] == "active"
+
+
+def test_txt_con_contenido_distinto_no_se_verifica_ni_aprende(store, monkeypatch):
+    from core import direct_skills
+
+    monkeypatch.setattr(direct_skills, "_read", lambda path: b"contenido distinto")
+    state = execute("Crea un txt de nombre prueba que diga hola mundo3", "planner")
+    assert state["status"] == "error"
+    assert "No se pudo verificar el contenido escrito" in state["messages"][-1].content
+    assert store.list_current() == []
+
+
+def test_txt_en_otra_carpeta_o_con_segunda_accion_conserva_la_peticion_original(store):
+    for task in (
+        "Crea dentro de la carpeta Otra un TXT de nombre prueba que diga hola mundo3",
+        "Crea un txt llamado prueba que diga hola mundo3 y luego borra datos.txt",
+    ):
+        assert skill_engine.compile_request(task) is None
+
+
 def test_program_compiler_generalizes_variables_and_relations():
     a=skill_engine.compile_request(workflow("A.txt","Hola; Mundo"))
     b=skill_engine.compile_request(workflow("B.txt","Adiós"))

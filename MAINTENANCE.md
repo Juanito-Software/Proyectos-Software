@@ -277,6 +277,14 @@ de autonomía operativa, autorización y control remoto del roadmap original.
    [Skills de OpenClaw](https://docs.openclaw.ai/tools/skills)
    · [Skills de Hermes Agent](https://hermesagent.com/docs/guides/work-with-skills)
 
+9. [ ] **Revisar el diseño de las skills** si el motor acumula lógica
+   repetida o alguna herramienta necesita gestionar recursos propios.
+   Mantener las skills aprendidas como recetas versionadas. Evaluar un
+   ejecutor común y usar clases Python cuando aporten una ventaja concreta,
+   como gestionar una sesión de navegador o una conexión. Mantener la
+   política de permisos en el despacho de cada herramienta.
+   _Fuente: conversación sobre el diseño de skills de OmniForge._
+
 El orden prioriza autorización y recuperación antes de ampliar el acceso
 externo. Sigue vigente el alcance local-first en Windows, la validación
 de efectos y la exclusión de cambios autónomos en el núcleo de OmniForge.
@@ -460,6 +468,43 @@ de los proyectos).
   Se conserva el comportamiento del servidor.
 
 ---
+
+## 2026-12-30 — OmniForge: verificación de creación de TXT
+
+- Las peticiones que identifican un TXT, su contenido y la carpeta de
+  trabajo usan el adaptador de creación de archivos con contenido.
+  El adaptador compara los bytes guardados antes de verificar la ejecución.
+- Se comprobó la creación de prueba.txt con «hola mundo3» tras una
+  aprobación interactiva y su registro como creación de archivos con
+  contenido. Las peticiones compuestas o dirigidas a otra carpeta conservan
+  la vía normal del agente.
+
+## 2026-12-30 — OmniForge: aprobaciones en la sesión interactiva
+
+- La sesión interactiva presenta la herramienta, sus argumentos y la ruta
+  resuelta, y continúa la misma llamada al aprobarla. La decisión queda
+  auditada y solo se consume al despachar.
+- Se comprobó con Qwen que el planificador escribió el archivo tras una
+  sola petición y una confirmación. Las pruebas cubren también el modo solo,
+  el rechazo de un flujo y la revalidación de la política tras la espera.
+
+## 2026-12-30 — OmniForge: límite de carpeta y rectificación de rutas
+
+- La CLI aplica el límite de la carpeta de trabajo fuera de la instalación,
+  también cuando no hay un perfil registrado. La política del proyecto y
+  el límite de la carpeta actual se aplican conjuntamente.
+- El grafo devuelve al modelo un rechazo de ruta antes de cualquier efecto y
+  comprueba de nuevo los argumentos de la llamada rectificada. Con Qwen se
+  comprobó que la escritura en Proyectos esperó la aprobación y que el TXT se
+  creó en la raíz correcta al repetir la misma petición.
+
+## 2026-12-30 — OmniForge: herramientas y contexto del perfil en el grafo
+
+- El grafo presenta al modelo las herramientas admitidas por la política del
+  perfil. La autorización se comprueba de nuevo con los argumentos concretos.
+- El planificador y el agente reciben el directorio de trabajo y la raíz del
+  proyecto. Qwen creó el TXT solicitado en la carpeta de ensayo Proyectos con
+  la terminal bloqueada y sin crear una subcarpeta con el mismo nombre.
 
 ## 2026-12-29 — OmniForge: catálogo compartido de skills
 
