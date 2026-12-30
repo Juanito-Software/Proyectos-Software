@@ -6,12 +6,14 @@ import re
 import sqlite3
 import time
 from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 from core.file_rollback import DATABASE as ROLLBACK_DATABASE
+from core.projects import restricted_workspace
 from core.sessions import DATABASE as SESSION_DATABASE
 from core.shared_skills import DATABASE as SKILLS_DATABASE
 from core.task_control import before_effect, check_cancelled
@@ -21,10 +23,27 @@ class PolicyBlocked(PermissionError):
     """La llamada se detuvo antes de despachar la herramienta."""
 
 
+class PathOutsideScope(PolicyBlocked):
+    """La ruta resuelta queda fuera del ámbito autorizado."""
+
+
 class ApprovalRequired(PolicyBlocked):
     def __init__(self, request_id):
         self.id = request_id
         super().__init__(f"Se requiere aprobación {request_id}. Usa --ver-aprobacion y --aprobar-herramienta.")
+
+
+_approval_prompt = ContextVar("approval_prompt", default=None)
+
+
+@contextmanager
+def interactive_approvals(prompt):
+    """Instala la confirmación del operador para el turno de esta sesión."""
+    token = _approval_prompt.set(prompt)
+    try:
+        yield
+    finally:
+        _approval_prompt.reset(token)
 
 
 DECISIONS = {"allow", "deny", "approval"}
@@ -70,6 +89,7 @@ class Profile:
     rules: dict
     ttl: int
     project_root: Path | None = None
+    working_root: Path | None = None
 
 
 def _policy_path(config):
@@ -91,13 +111,19 @@ def _path_list(values, base):
 def _profile(config, cwd):
     path = _policy_path(config)
     project = config.project
+    workspace = restricted_workspace(config, cwd)
+    protected_workspace = (Path(config.memory.path).resolve().parent,) if workspace else ()
+    if project:
+        protected_workspace = (project.state_root, project.manifest)
     if path is None:
-        if project:
-            root = config.tools.filesystem_root
-            return Profile("proyecto", "politica-local", (project.root,), Path(root).resolve() if root else None,
-                           (project.state_root, project.manifest), dict.fromkeys(
-                               ("network", "terminal", "desktop", "plugins"), "deny"), {}, 300, project.root)
-        return None
+        if workspace is None:
+            return None
+        root = config.tools.filesystem_root
+        project_root = project.root if project else None
+        return Profile("proyecto" if project else "carpeta-local", "politica-local",
+                       (project_root or workspace,), Path(root).resolve() if root else None,
+                       protected_workspace, dict.fromkeys(("network", "terminal", "desktop", "plugins"), "deny"),
+                       {}, 300, project_root, workspace)
     try:
         source = path.read_bytes()
         data = json.loads(source)
@@ -109,8 +135,8 @@ def _profile(config, cwd):
         projects = data.get("projects", {})
         if not isinstance(projects, dict) or any(value not in profiles for value in projects.values()):
             raise ValueError("Las asignaciones de proyecto deben indicar perfiles declarados.")
-        matching = [(workspace, projects[entry]) for entry in projects
-                    if cwd.is_relative_to(workspace := (path.parent / entry).resolve())]
+        matching = [(policy_root, projects[entry]) for entry in projects
+                    if cwd.is_relative_to(policy_root := (path.parent / entry).resolve())]
         base, name = max(matching, key=lambda match: len(match[0].parts)) if matching else (path.parent, name)
         settings = profiles[name]
         domains = {"network", "terminal", "desktop", "plugins"}
@@ -135,11 +161,10 @@ def _profile(config, cwd):
         protected = (path, _APP_DIR / ".env", db_path.parent / "avisos", *state,
                      *(item.with_name(item.name + suffix) for item in state
                        for suffix in ("-wal", "-shm", "-journal")))
-        if project:
-            protected += (project.state_root, project.manifest)
         return Profile(name, _digest(source), _path_list(settings.get("roots", ["."]), base),
                        Path(config.tools.filesystem_root).resolve() if config.tools.filesystem_root else None,
-                       protected, controls, rules, ttl, project.root if project else None)
+                       protected + protected_workspace, controls, rules, ttl, project.root if project else None,
+                       workspace)
     except (OSError, ValueError, TypeError, KeyError) as exc:
         raise PolicyBlocked(f"No se pudo cargar la política de herramientas: {exc}") from exc
 
@@ -182,9 +207,9 @@ class ApprovalStore:
         db.execute("INSERT INTO tool_audit VALUES(?,?,?,?,?,?)",
                    (now,payload["profile"],payload["tool"],payload["origin"],decision,request_id))
 
-    def audit(self, payload, decision, now):
+    def audit(self, payload, decision, now, request_id=None):
         with self.db() as db:
-            self._audit(db, payload, decision, now)
+            self._audit(db, payload, decision, now, request_id)
 
     def request(self, payload, ttl, now, *, consume):
         encoded = _encoded(payload)
@@ -206,17 +231,21 @@ class ApprovalStore:
             self._audit(db, payload, "consumed" if state == "approved" and consume else state, now, request_id)
         return request_id, state
 
-    def decide(self, request_id, approve, *, now=None):
+    def decide(self, request_id, approve, *, now=None, consume=False):
         now = int(time.time()) if now is None else now
         state = "approved" if approve else "denied"
+        stored_state = "consumed" if approve and consume else state
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT payload FROM approvals WHERE id=? AND state='pending' AND expires>?",
                              (request_id,now)).fetchone()
             if row is None:
                 raise ValueError("No hay una aprobación pendiente y vigente con ese identificador.")
-            db.execute("UPDATE approvals SET state=? WHERE id=?", (state,request_id))
-            self._audit(db, json.loads(row["payload"]), "operator_" + state, now, request_id)
+            db.execute("UPDATE approvals SET state=? WHERE id=?", (stored_state,request_id))
+            payload = json.loads(row["payload"])
+            self._audit(db, payload, "operator_" + state, now, request_id)
+            if stored_state == "consumed":
+                self._audit(db, payload, stored_state, now, request_id)
         return state
 
     def recent(self):
@@ -258,11 +287,13 @@ def _file_path(profile, path, cwd, kind):
     if target.drive.startswith("\\"):
         raise PolicyBlocked("La ruta resuelta es una ruta de red denegada.")
     if profile.roots and not any(target.is_relative_to(root) for root in profile.roots):
-        raise PolicyBlocked("La ruta queda fuera de las raíces autorizadas.")
+        raise PathOutsideScope("La ruta queda fuera de las raíces autorizadas.")
     if profile.project_root and not target.is_relative_to(profile.project_root):
-        raise PolicyBlocked("La ruta queda fuera del proyecto activo.")
+        raise PathOutsideScope("La ruta queda fuera del proyecto activo.")
+    if profile.working_root and not target.is_relative_to(profile.working_root):
+        raise PathOutsideScope("La ruta queda fuera de la carpeta de trabajo.")
     if profile.legacy_root and not target.is_relative_to(profile.legacy_root):
-        raise PolicyBlocked("La ruta queda fuera de filesystem_root.")
+        raise PathOutsideScope("La ruta queda fuera de filesystem_root.")
     if any(target.is_relative_to(protected) for protected in profile.protected):
         raise PolicyBlocked("El archivo pertenece al estado reservado de OmniForge.")
     if kind in ("file.write", "file.delete") and any(protected.is_relative_to(target)
@@ -275,25 +306,57 @@ def _file_path(profile, path, cwd, kind):
     return str(target)
 
 
+def _permission(profile, tool):
+    if tool in _FILES:
+        kind, _ = _FILES[tool]
+        return profile.rules.get(kind, "approval" if kind == "file.delete" else "allow")
+    if tool in _NETWORK:
+        return profile.controls["network"]
+    if tool in _SYSTEM or tool in _TEXT:
+        return profile.rules.get("system" if tool in _SYSTEM else "text", "allow")
+    domain = ("terminal" if tool in {"run_command","run_code"} else
+              "desktop" if tool in _DESKTOP else "plugins")
+    if (profile.roots or profile.project_root or profile.working_root or profile.legacy_root
+            or profile.controls["network"] != "allow"
+            or any(value != "allow" for value in profile.rules.values())):
+        raise PolicyBlocked(f"{domain} requiere un perfil de host sin restricciones o aislamiento del sistema.")
+    return profile.controls[domain]
+
+
 def _decision(profile, tool, args, cwd):
+    target = None
     if tool in _FILES:
         kind, field = _FILES[tool]
         target = _file_path(profile, args.get(field, "." if tool == "list_dir" else None), cwd, kind)
-        return profile.rules.get(kind, "approval" if kind == "file.delete" else "allow"), target
-    if tool in _NETWORK:
-        if "url" in args:
-            url = urlsplit(args["url"])
-            if url.scheme not in ("http", "https") or not url.hostname or url.username is not None:
-                raise PolicyBlocked("Las herramientas de red requieren una URL HTTP(S) sin credenciales.")
-        return profile.controls["network"], None
-    if tool in _SYSTEM or tool in _TEXT:
-        return profile.rules.get("system" if tool in _SYSTEM else "text", "allow"), None
-    domain = ("terminal" if tool in {"run_command","run_code"} else
-              "desktop" if tool in _DESKTOP else "plugins")
-    if (profile.roots or profile.project_root or profile.legacy_root or profile.controls["network"] != "allow"
-            or any(value != "allow" for value in profile.rules.values())):
-        raise PolicyBlocked(f"{domain} requiere un perfil de host sin restricciones o aislamiento del sistema.")
-    return profile.controls[domain], None
+    elif tool in _NETWORK and "url" in args:
+        url = urlsplit(args["url"])
+        if url.scheme not in ("http", "https") or not url.hostname or url.username is not None:
+            raise PolicyBlocked("Las herramientas de red requieren una URL HTTP(S) sin credenciales.")
+    return _permission(profile, tool), target
+
+
+def tools_for_policy(config, tools):
+    """Filtra por permiso general. El despacho comprueba cada argumento."""
+    profile = _profile(config, Path.cwd().resolve())
+    if profile is None:
+        return tools
+    available = []
+    for tool in tools:
+        try:
+            if _permission(profile, tool.name) != "deny":
+                available.append(tool)
+        except PolicyBlocked:
+            continue
+    return available
+
+
+def _call_profile(config, cwd, require_approval):
+    profile = _profile(config, cwd)
+    if profile is None and require_approval:
+        root = config.tools.filesystem_root
+        profile = Profile("local", "sin-politica", (), Path(root).resolve() if root else None,
+                          (), {}, {}, 300)
+    return profile
 
 
 def authorize(config, tool, args, origin, *, now=None, preflight=False, consume=True, require_approval=False):
@@ -301,16 +364,12 @@ def authorize(config, tool, args, origin, *, now=None, preflight=False, consume=
     check_cancelled()
     has_effect = tool not in _TEXT and _FILES.get(tool, (None,))[0] not in ("file.read", "directory.list")
     cwd = Path.cwd().resolve()
-    profile = _profile(config, cwd)
+    profile = _call_profile(config, cwd, require_approval)
     if profile is None:
-        if not require_approval:
-            if has_effect and not preflight and consume:
-                before_effect()
-            return
-        root = config.tools.filesystem_root
-        profile = Profile("local", "sin-politica", (), Path(root).resolve() if root else None,
-                          (), {}, {}, 300)
-    now = int(time.time()) if now is None else now
+        if has_effect and not preflight and consume:
+            before_effect()
+        return
+    requested_at = int(time.time()) if now is None else now
     payload = {"profile": profile.name, "revision": profile.revision, "tool": tool,
                "origin": origin, "cwd": str(cwd), "args": args}
     try:
@@ -320,7 +379,7 @@ def authorize(config, tool, args, origin, *, now=None, preflight=False, consume=
         if decision == "deny":
             raise PolicyBlocked(f"La política del proyecto deniega {tool}.")
     except (OSError, ValueError, TypeError, RuntimeError) as exc:
-        store_for(config).audit(payload, "blocked", now)
+        store_for(config).audit(payload, "blocked", requested_at)
         if isinstance(exc, PolicyBlocked):
             raise
         raise PolicyBlocked(f"No se pudo comprobar el alcance de {tool}: {exc}") from exc
@@ -329,13 +388,30 @@ def authorize(config, tool, args, origin, *, now=None, preflight=False, consume=
     store = store_for(config)
     if decision == "allow" and not require_approval:
         if consume:
-            store.audit(payload, "allow", now)
+            store.audit(payload, "allow", requested_at)
             if has_effect:
                 before_effect()
         return
     if target is not None:
         payload["resolved_path"] = target
-    request_id, state = store.request(payload, profile.ttl, now, consume=consume)
+    request_id, state = store.request(payload, profile.ttl, requested_at, consume=consume)
+    prompt = _approval_prompt.get()
+    if state == "pending" and prompt is not None:
+        original = _encoded(payload)
+        choice = prompt(store.inspect(request_id))
+        if choice is not None:
+            check_cancelled()
+            answered_at = int(time.time()) if now is None else now
+            if choice and (
+                cwd != Path.cwd().resolve() or _call_profile(config, cwd, require_approval) != profile
+                or _encoded(payload) != original or _decision(profile, tool, args, cwd) != (decision, target)
+            ):
+                store.audit(payload, "blocked", answered_at, request_id)
+                raise PolicyBlocked("La acción o la política cambió mientras se esperaba la aprobación.")
+            try:
+                state = store.decide(request_id, choice, now=answered_at, consume=consume)
+            except ValueError as exc:
+                raise PolicyBlocked(str(exc)) from exc
     if state == "denied":
         raise PolicyBlocked(f"La aprobación {request_id} fue rechazada.")
     if state != "approved":

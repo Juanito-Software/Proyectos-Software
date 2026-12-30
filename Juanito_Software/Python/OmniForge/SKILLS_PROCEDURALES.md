@@ -524,6 +524,13 @@ valida la estructura antes de actuar y limita la profundidad a tres niveles,
 las colecciones a ocho elementos y cada ejecución a 48 llamadas verificables.
 El diario registra solo las acciones de las ramas e iteraciones ejecutadas.
 
+Para crear un TXT con nombre y texto explícitos en la carpeta actual, puedes
+pedir «Crea un TXT de nombre prueba que diga hola mundo3». OmniForge usa el
+adaptador `file.create.content`, aplica la política de escritura y lee el
+archivo creado para comparar sus bytes con el texto solicitado. Registra el
+resultado como «Creación de archivos con contenido». Una segunda ejecución
+verificada con los parámetros nuevos activa la skill.
+
 Una ejecución con Qwen puede producir automáticamente un programa a partir de
 entre dos y ocho acciones de archivo comprobadas. Actualmente las operaciones
 reproducibles son leer texto UTF-8, listar un directorio y crear un archivo

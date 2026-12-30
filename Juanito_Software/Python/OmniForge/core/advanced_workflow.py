@@ -147,16 +147,25 @@ def compile_request(task):
         return None
     try:
         data = json.loads(source)
-        if not isinstance(data, dict) or set(data) != {"pasos"}:
-            return None
-        compiler = _Compiler()
-        steps, _ = compiler.block(data["pasos"], {})
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict) or set(data) != {"pasos"}:
+        return None
+    return compile_steps(data["pasos"])
+
+
+def compile_steps(source_steps):
+    compiler = _Compiler()
+    try:
+        steps, _ = compiler.block(source_steps, {})
     except (ValueError, TypeError, RecursionError):
         return None
     recipe = {"kind": "parameterized_program", "schema": 5,
               "parameters": compiler.parameters, "steps": steps}
     digest = hashlib.sha256(json.dumps(recipe, sort_keys=True).encode()).hexdigest()[:32]
-    return BoundProgram(recipe, compiler.values, "learned." + digest, "Flujo estructurado")
+    title = ("Creación de archivos con contenido"
+             if len(steps) == 1 and steps[0].get("tool") == "file.create.content" else "Flujo estructurado")
+    return BoundProgram(recipe, compiler.values, "learned." + digest, title)
 
 
 def _blocks(step):

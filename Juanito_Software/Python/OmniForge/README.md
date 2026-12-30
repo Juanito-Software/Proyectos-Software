@@ -93,8 +93,14 @@ flujo comparten la regla `file.write`. La política protege también el código
 ejecutable, la configuración privada y el estado de OmniForge frente a
 escrituras desde herramientas.
 
-Cuando una operación necesita aprobación, consulta sus argumentos y decide
-desde la CLI. Después repite la tarea con los mismos valores.
+En una sesión interactiva, OmniForge muestra la herramienta, sus argumentos
+y la ruta resuelta cuando corresponda. En `¿Aprobar esta llamada? [s/N] >`,
+escribe `s` para continuar la misma tarea, o `n` para rechazar la llamada.
+Pulsar Enter equivale a rechazar.
+
+Para una tarea lanzada con un comando puntual o desde la cola, revisa y
+decide desde PowerShell. Después vuelve a enviar la tarea con los mismos
+valores si corresponde.
 
 ```powershell
 python main.py --listar-aprobaciones
@@ -118,8 +124,11 @@ terminal, escritorio y plugins de efectos opacos. Un perfil de host de
 confianza usa `roots: []`, prescinde de `filesystem_root` y de reglas
 restrictivas, y configura `network: "allow"` junto con el permiso del dominio.
 Los proveedores de modelos y los plugins instalados
-forman parte del entorno de confianza. Sin el JSON configurado se mantiene
-el comportamiento local anterior.
+forman parte del entorno de confianza. Desde la carpeta de instalación,
+la CLI sin perfil ni política configurados usa el comportamiento local
+general. Desde otra carpeta, la CLI aplica el límite de la carpeta de
+trabajo y sus subcarpetas. Ese límite se combina con las raíces del perfil
+y de cualquier política configurada.
 
 #### Aislamiento en Windows
 
@@ -472,10 +481,11 @@ Cada perfil guarda sus sesiones, memoria, cola y programaciones en su propio
 directorio dentro de `memory/projects/`. Las skills aprendidas pertenecen al
 [catálogo compartido](#skills-compartidas-y-privadas) con visibilidad por perfil. Los
 plugins instalados siguen disponibles sujetos a la política. Si omites
-`tool_policy`, el perfil limita las operaciones de archivos a su raíz y
-deniega red, terminal, escritorio y plugins opacos. Una política explícita
-aplica sus propias reglas dentro del mismo alcance. Los directorios sin
-perfil siguen usando el almacén original.
+`tool_policy` y la política global, se aplica la política integrada, que
+deniega red, terminal, escritorio y plugins opacos. Las operaciones de
+archivos se limitan a la carpeta de trabajo, sus subcarpetas y el alcance
+del perfil. Una política explícita aplica sus reglas a ese ámbito. Los
+directorios sin perfil usan el almacén general.
 
 Desde el directorio del proyecto, ejecuta `main.py` mediante su ruta absoluta
 si está en otra carpeta.

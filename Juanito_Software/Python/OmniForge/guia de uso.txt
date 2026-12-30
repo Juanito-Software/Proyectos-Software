@@ -1,19 +1,86 @@
-OMNIFORGE ORIGINAL — GUÍA DE USO
-=================================
+OMNIFORGE — GUÍA DE USO
+======================
 
-Esta guía corresponde a OmniForge original con los parches de navegación
-Playwright y gestión del contexto. Está preparada para Windows y PowerShell.
+Guía para Windows y PowerShell. Incluye la ejecución local, los perfiles de
+proyecto, las aprobaciones, las sesiones, la cola y la reversión de archivos.
 
 
-1. PREPARAR OMNIFORGE
---------------------
+1. PREPARACIÓN INICIAL Y USO DIARIO
+----------------------------------
 
-Abre PowerShell y ejecuta:
+Uso diario con el comando «omniforge»
 
-cd "D:\Proyectos\Proyectos-Software\Juanito_Software\Python\OmniForge"
+Si ya configuraste el comando del apartado 12, tu rutina es abrir PowerShell,
+entrar en la carpeta de tu proyecto y ejecutar omniforge. Por ejemplo:
+
+Set-Location "C:\Users\User\Desktop\Proyectos"
+omniforge --solo
+
+La función localiza el Python de .venv y main.py en la carpeta de instalación.
+La carpeta de trabajo sigue siendo Alfa. OmniForge la usa para elegir el
+perfil del proyecto y resolver rutas como entrada.txt.
+
+Qué perfil usa cada comando en esta instalación
+
+En esta tabla, «Instalación» es la carpeta que contiene main.py y «Proyectos»
+es C:\Users\User\Desktop\Proyectos, registrada en memory\projects.json.
+
+| Carpeta actual | Comando interactivo   | Modo          | Perfil y política                              |
+|----------------|-----------------------|---------------|------------------------------------------------|
+| Instalación    | python main.py        | Planificador  | General, sin política común configurada        |
+| Instalación    | python main.py --solo | Agente único  | General, sin política común configurada        |
+| Proyectos      | omniforge             | Planificador  | Perfil Proyectos, política personalizada       |
+| Proyectos      | omniforge --solo      | Agente único  | Perfil Proyectos, política personalizada       |
+
+Con la configuración actual, las skills están en auto en los cuatro casos.
+Para abrir el modo interactivo, ejecuta el comando de la tabla tal como
+aparece. --solo elige el modo de ejecución. La carpeta de trabajo determina
+qué perfil y política carga OmniForge, con cualquiera de los dos comandos.
+
+Qué cambia en permisos y almacenamiento
+
+| Operación | Desde Proyectos con su política actual | Desde la instalación con python main.py |
+|-----------|------------------------------------------|-----------------------------------------|
+| Leer entrada.txt con ruta relativa | Busca el archivo en C:\Users\User\Desktop\Proyectos. | Lo busca en la carpeta que contiene main.py. |
+| Leer un archivo fuera de la carpeta | La política lo bloquea. | El acceso depende de la herramienta y de los permisos de Windows. La configuración actual carece de una raíz impuesta por la política común. |
+| Crear o escribir archivos | Requiere aprobación dentro de la carpeta de trabajo. | Se aplican las restricciones de la herramienta y los permisos de Windows. |
+| Eliminar archivos | Requiere aprobación dentro del proyecto. | La política común de esta configuración no exige aprobación. |
+| Usar red, terminal, escritorio o plugins de efectos opacos | La política permite el navegador y la red. Bloquea la terminal, el escritorio y los plugins de efectos opacos. | Pueden estar disponibles si el agente carga esas herramientas. |
+| Guardar conversaciones, memoria, cola y programaciones | Usa los almacenes propios de Proyectos, dentro de memory\projects\. | Usa los almacenes generales de la instalación, dentro de memory\. |
+| Usar skills aprendidas | Usa el catálogo compartido y las skills privadas de Proyectos. | Usa el catálogo compartido de la instalación. |
+
+Por ejemplo, escribe solo notas.txt para guardar el archivo en la carpeta
+actual. OmniForge resuelve las rutas desde esa carpeta. Fuera de la
+instalación, el acceso queda limitado a la carpeta de trabajo y sus
+subcarpetas. En Proyectos, tanto escribir como borrar requieren aprobación.
+
+Cuándo arrancar desde cada carpeta
+
+- Desde la instalación, usa «python main.py» para tareas generales que
+  requieran moverte por el equipo. OmniForge usa el almacenamiento general
+  y, con la configuración actual, funciona sin política común de herramientas.
+- Desde C:\Users\User\Desktop\Proyectos, usa «omniforge» para trabajar en esa
+  carpeta con su perfil. Las sesiones, la memoria y la cola quedan en los
+  almacenes de Proyectos. Su política permite navegar y pide aprobación para
+  escribir o borrar.
+
+Preparación inicial y comprobaciones de la instalación
+
+Ve a la carpeta de instalación cuando prepares o revises el entorno virtual,
+ejecutes las pruebas o uses «python main.py» con esa ruta relativa:
+
+$omni = "D:\Proyectos\Proyectos-Software\Juanito_Software\Python\OmniForge"
+$py = Join-Path $omni ".venv\Scripts\python.exe"
+$main = Join-Path $omni "main.py"
+Set-Location $omni
 .\.venv\Scripts\Activate.ps1
 
 Si ya aparece (.venv) en la terminal, no necesitas activar de nuevo el entorno.
+
+$main guarda la ruta absoluta de main.py. Set-Location $omni cambia la
+carpeta de trabajo a la instalación para estas comprobaciones. En el uso
+diario, empieza directamente en la carpeta de tu proyecto. Si ya configuraste
+el comando, puedes usar «omniforge» en lugar de «& $py $main» en los ejemplos.
 
 Comprueba que Ollama está disponible y que el modelo está instalado:
 
@@ -29,11 +96,12 @@ Comprueba el modelo y el contexto configurados en OmniForge:
 
 python -c "from config import CONFIG; print(CONFIG.llm.model, CONFIG.llm.num_ctx)"
 
-En la instalación actual de Juan, el resultado esperado es:
+En la instalación actual, el resultado esperado es:
 
 qwen3.5:9b 8192
 
 Google Chrome debe estar instalado para utilizar las herramientas de navegador.
+
 
 
 2. MODO NORMAL (PLANNER Y AGENTES ESPECIALIZADOS)
@@ -105,18 +173,257 @@ de Chrome. Las herramientas de Playwright trabajan con los elementos del DOM
 y no necesitan LLaVA ni Tesseract para las interacciones web.
 
 
-5. EJECUTAR LOS TESTS
----------------------
+5. CREAR TU PRIMER PERFIL DE PROYECTO
+-----------------------------------
+
+OmniForge elige el perfil a partir del directorio de trabajo. Cada proyecto
+registrado tiene su propia memoria, sesiones, cola y programaciones. El
+catálogo de skills aprendidas se comparte en la instalación por defecto.
+
+Prepara las carpetas de los dos proyectos y una ubicación para la política:
+
+New-Item -ItemType Directory -Force -Path "D:\Trabajo\Alfa", "D:\Trabajo\Beta", "D:\Configuracion\OmniForge" | Out-Null
+
+Registra Alfa y Beta en el mismo $omni\memory\projects.json. Si ya tienes un
+registro, conserva las demás entradas y añade ambos dentro de "projects".
+Si OMNIFORGE_PROJECTS apunta a otro archivo, usa ese archivo en su lugar.
+
+{
+  "projects": {
+    "D:/Trabajo/Alfa": {
+      "skills": "auto",
+      "tool_policy": "D:/Configuracion/OmniForge/permisos.json"
+    },
+    "D:/Trabajo/Beta": {}
+  }
+}
+
+Guarda la siguiente política en D:\Configuracion\OmniForge\permisos.json:
+
+{
+  "default": "archivos-con-aprobacion",
+  "profiles": {
+    "archivos-con-aprobacion": {
+      "roots": ["D:/Trabajo/Alfa"],
+      "network": "deny",
+      "terminal": "deny",
+      "desktop": "deny",
+      "plugins": "deny",
+      "approval_ttl_seconds": 300,
+      "rules": {
+        "file.read": "allow",
+        "file.write": "approval",
+        "file.delete": "deny"
+      }
+    }
+  }
+}
+
+Esta política permite leer archivos de Alfa y pide aprobación para escribir.
+La regla también se aplica a la escritura que ejecuta una skill o un flujo.
+El modelo se toma de la configuración general si el proyecto omite "model".
+
+Elegir el perfil al arrancar
+
+Set-Location equivale a cd y solo cambia la carpeta de trabajo de esa ventana
+de PowerShell. Puedes comprobarla con Get-Location. Al arrancar, OmniForge
+consulta esa carpeta y selecciona el perfil registrado que le corresponde.
+
+Set-Location "D:\Trabajo\Alfa"
+omniforge --listar-sesiones
+
+Set-Location "D:\Trabajo\Beta"
+omniforge --listar-sesiones
+
+La primera consulta muestra las sesiones de Alfa y la segunda las de Beta.
+Una subcarpeta de Alfa sin entrada propia utiliza el perfil de Alfa. Si estás
+en una conversación interactiva, escribe exit para volver a PowerShell,
+cambia de carpeta y abre OmniForge otra vez.
+
+Usar el mismo registro y una política por defecto
+
+En el ejemplo, Alfa usa su archivo de política explícito y Beta usa las
+opciones por defecto porque su entrada es {}.
+
+- Política integrada. Si omites "tool_policy" y no hay una política global
+  configurada, se limita a la carpeta de trabajo dentro del perfil. Las
+  escrituras ordinarias están permitidas y las eliminaciones piden aprobación.
+  Red, terminal, escritorio y plugins opacos quedan denegados.
+- Política común personalizada. Para reutilizar la política del ejemplo,
+  cambia sus raíces a ["D:/Trabajo"] y define esta variable:
+
+$env:OMNIFORGE_TOOL_POLICY = "D:\Configuracion\OmniForge\permisos.json"
+
+Los proyectos registrados que omitan "tool_policy" heredarán ese archivo.
+Cada proyecto sigue limitado a la carpeta de trabajo dentro de su raíz.
+Para conservar la variable entre terminales, añádela al .env de OmniForge.
+Una entrada con "tool_policy" explícito, como Alfa, tiene prioridad.
+
+
+6. PROBAR /COPIARARCHIVO CON UNA APROBACIÓN REAL
+----------------------------------------------
+
+Entra en Alfa y usa nombres de prueba que estén libres. Si entrada.txt o
+copia.txt ya existen, elige otros nombres y usa los mismos durante la prueba.
+
+Set-Location "D:\Trabajo\Alfa"
+Set-Content -LiteralPath "entrada.txt" -Value "Prueba de aprobacion en OmniForge" -Encoding ascii
+& $py $main --listar-skills
+
+El listado debe mostrar /copiar-archivo como activa y accesible en Alfa.
+Si aún no la tienes aprendida, consulta SKILLS_PROCEDURALES.md.
+Abre el modo interactivo:
+
+omniforge --solo
+
+Cuando aparezca Tarea >, escribe:
+
+/CopiarArchivo entrada.txt copia.txt
+
+OmniForge lee el origen, muestra la herramienta file.create.content, su ruta
+y sus argumentos, y pide permiso antes de crear el destino.
+
+¿Aprobar esta llamada? [s/N] >
+
+Escribe s y pulsa Enter para continuar la misma tarea. Escribe n o pulsa
+Enter para rechazar la llamada. Al volver a Tarea >, puedes escribir exit
+y comprobar la copia desde PowerShell:
+
+(Get-FileHash -LiteralPath "entrada.txt").Hash -eq (Get-FileHash -LiteralPath "copia.txt").Hash
+
+La comparación debe devolver True si aprobaste. La aprobación se consume
+una vez. Cambiar la ruta, los argumentos o la política exige una nueva.
+
+Aprobar una tarea puntual o encolada desde PowerShell
+
+En una ejecución puntual o supervisada sin sesión interactiva, OmniForge
+devuelve el ID de aprobación. Usa PowerShell desde el mismo proyecto:
+
+& $py $main --listar-aprobaciones
+& $py $main --ver-aprobacion ID_APROBACION
+
+Si la acción es correcta, apruébala desde PowerShell y vuelve a enviar la
+misma petición si corresponde. Si la tarea es una copia puntual, usa el mismo
+destino y conserva el archivo de entrada:
+
+& $py $main --aprobar-herramienta ID_APROBACION
+& $py $main --solo "/CopiarArchivo entrada.txt copia.txt"
+Puedes usar --rechazar-herramienta ID_APROBACION para denegar una solicitud.
+
+El mismo comando funciona con el planificador al omitir --solo. Para probar
+ese modo después, usa un destino nuevo y revisa su propia aprobación. También
+puedes pedir «Copia entrada.txt a copia-nueva.txt» para que OmniForge
+seleccione la skill por la petición.
+
+Skills compartidas y privadas
+
+Las skills existentes y las que aprendas después se comparten por defecto
+entre los perfiles de esta instalación. El catálogo local está en
+memory\skills.db. Desde un perfil registrado puedes cambiar la visibilidad:
+
+& $py $main --ver-skill ID_SKILL
+& $py $main --privatizar-skill ID_SKILL
+& $py $main --compartir-skill ID_SKILL
+
+Al privatizarla, solo el perfil activo puede consultar y reutilizar la skill.
+Ese perfil puede volver a compartirla. La importación y exportación de
+paquetes de skills entre instalaciones queda para más adelante.
+
+
+7. BUSCAR Y REANUDAR UNA SESIÓN
+------------------------------
+
+Ejecuta & $py $main --solo desde el proyecto. El primer mensaje abre una
+sesión y muestra su identificador. Para encontrarla y continuar otro día:
+
+& $py $main --listar-sesiones
+& $py $main --buscar-sesiones "informe semanal"
+& $py $main --reanudar-sesion ID_SESION
+& $py $main --ver-sesion ID_SESION
+
+La sesión recupera su directorio, modelo, modo y los turnos recientes. Al
+reanudarla se aplica la política vigente. El historial se busca con FTS5.
+La retención se configura con "retention_days" en el perfil. El valor
+predeterminado es 90 días de inactividad y 0 conserva el historial sin fecha
+de caducidad. Si el perfil permite la exportación, puedes guardar la
+conversación en JSON con:
+
+& $py $main --exportar-sesion ID_SESION > sesion.json
+
+
+8. ENCOLAR, SUPERVISAR Y PROGRAMAR TAREAS
+---------------------------------------
+
+Usa la cola para trabajos con plazo, seguimiento y cancelación:
+
+& $py $main --encolar "Lee entrada.txt y resume su contenido" --solo --plazo 90
+& $py $main --trabajar-cola
+
+La primera orden devuelve el ID de tarea. Desde otra terminal, define las
+variables del apartado 1 y vuelve al mismo proyecto para consultar o cancelar:
+
+& $py $main --listar-tareas
+& $py $main --estado-trabajador
+& $py $main --ver-tarea ID_TAREA
+& $py $main --cancelar-tarea ID_TAREA
+
+El plazo por defecto es de 300 segundos. Si una tarea se bloquea, el trabajador
+puede terminar su árbol de procesos y seguir con la cola. Si pudo haber efectos
+incompletos, la tarea queda en review. Revisa el resultado y, si usó un flujo,
+sus pasos con --ver-ejecucion ID antes de repetirla.
+
+Para programar un trabajo los lunes a las 09:00 de Madrid:
+
+& $py $main --programar "Resume los informes de esta semana" --a-las 09:00 --zona Europe/Madrid --dias 1
+& $py $main --scheduler
+
+El scheduler comprueba los vencimientos y trabaja la cola mientras está activo.
+Las programaciones y los trabajos se conservan al cerrar el proceso. Pausar o
+cancelar una programación afecta a futuras ocurrencias. Los trabajos ya
+encolados se gestionan por su propio ID.
+
+Si un aviso local queda pendiente, el trabajador reintenta su entrega al
+reiniciar sin repetir una tarea ya terminada. Puedes consultar los avisos o
+reintentar su entrega desde la CLI:
+
+& $py $main --listar-avisos
+& $py $main --entregar-avisos
+
+
+9. REVERTIR UN CAMBIO DE ARCHIVO
+-------------------------------
+
+Usa el ID de tarea de la cola o el que aparece como [Tarea] en una ejecución
+directa. Desde el directorio original de la tarea, lista los cambios y
+selecciona el ID del archivo que quieres recuperar:
+
+& $py $main --listar-cambios ID_TAREA
+& $py $main --ver-cambio ID_CAMBIO
+& $py $main --restaurar-archivo ID_CAMBIO
+& $py $main --ver-aprobacion ID_APROBACION
+& $py $main --aprobar-herramienta ID_APROBACION
+& $py $main --restaurar-archivo ID_CAMBIO
+
+La última orden comprueba el archivo de nuevo. Si lo modificaste después de la
+tarea, OmniForge detecta el conflicto y conserva tu edición. Para una creación,
+revertir elimina el archivo. Para una sobrescritura o eliminación registrada,
+recupera sus bytes anteriores. El índice y el historial de Git se conservan.
+
+El diario cubre escrituras y eliminaciones explícitas y la creación directa
+desde skills y flujos. Conserva los últimos 128 cambios, con hasta 1 MiB por
+versión previa. Los cambios desde terminal, escritorio y plugins ZIP quedan
+fuera del diario.
+
+
+10. EJECUTAR LOS TESTS
+----------------------
 
 Pruebas habituales:
 
 python -m pytest -q --basetemp=".pytest-tmp"
 
-Resultado observado con los dos parches:
-
-136 passed, 2 skipped
-
-Los dos tests omitidos son de integración con un navegador real. Para activarlos,
+Las pruebas opcionales de integración con un navegador real se omiten en la
+ejecución habitual. Para activarlas,
 comprueba que FFmpeg está disponible. Si su ejecutable se encuentra en
 D:\ffmpeg\bin\ffmpeg.exe, añade esa carpeta al PATH de la terminal:
 
@@ -142,9 +449,6 @@ Ejecuta la suite completa:
 
 python -m pytest -v -rs --basetemp=".pytest-tmp"
 
-El objetivo es obtener 138 tests superados. Todavía debe confirmarse en
-tu equipo con ambos tests de navegador real habilitados.
-
 Para ejecutar únicamente esas dos pruebas:
 
 python -m pytest tests/test_browser_integration.py -v -rs --basetemp=".pytest-tmp"
@@ -155,32 +459,91 @@ Remove-Item Env:OMNIFORGE_BROWSER_TEST -ErrorAction SilentlyContinue
 Remove-Item Env:OMNIFORGE_TEST_CHROMIUM -ErrorAction SilentlyContinue
 
 
-6. GUARDAR UN REGISTRO DE UNA TAREA
+11. GUARDAR UN REGISTRO DE UNA TAREA
 -----------------------------------
 
 Puedes guardar la salida de una ejecución para diagnosticar errores:
 
 python -X utf8 main.py --solo --keep-browser-open "Abre Chrome y entra en YouTube." 2>&1 | Tee-Object -FilePath prueba_omniforge.log
 
-Los registros estructurados de OmniForge se encuentran en la carpeta logs.
+Los registros estructurados se guardan en logs para la ejecución sin perfil
+y en la carpeta logs del estado local de cada proyecto registrado.
 
 Para identificar el archivo JSONL más reciente:
 
 Get-ChildItem .\logs\*.jsonl | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 
+12. CONFIGURAR EL COMANDO «omniforge» EN POWERSHELL
+------------------------------------------------
 
-7. RECOMENDACIONES
-------------------
+1) Abre tu perfil de PowerShell. Si todavía no existe, créalo así:
+
+if (-not (Test-Path -LiteralPath $PROFILE)) {
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $PROFILE) | Out-Null
+    New-Item -ItemType File -Path $PROFILE | Out-Null
+}
+notepad $PROFILE
+
+2) Añade esta función al final del archivo y guárdalo. Ajusta la ruta de
+   $omni si tienes OmniForge instalado en otra carpeta.
+
+function omniforge {
+    $omni = "D:\Proyectos\Proyectos-Software\Juanito_Software\Python\OmniForge"
+    & (Join-Path $omni ".venv\Scripts\python.exe") (Join-Path $omni "main.py") @args
+}
+
+3) Abre otra ventana de PowerShell o carga el perfil en la terminal actual:
+
+. $PROFILE
+
+Get-Command omniforge
+
+Si aparece como Function, ya puedes usarla. Las próximas ventanas de la
+misma edición de PowerShell cargarán ese perfil al abrirse.
+
+4) Entra en el proyecto desde el que quieres trabajar:
+
+Set-Location "D:\Trabajo\Alfa"
+omniforge --listar-skills
+
+**Para una tarea puntual**, escribe el comando completo. Usa un `entrada.txt` que exista en Alfa y un nombre de destino libre:
+
+```powershell
+omniforge --solo "/CopiarArchivo entrada.txt copia.txt"
+```
+
+Si la política de Alfa exige aprobar escrituras, OmniForge te mostrará un ID y dejará la copia pendiente. Desde esa misma carpeta, revisa, aprueba y repite:
+
+```powershell
+omniforge --ver-aprobacion ID_APROBACION
+omniforge --aprobar-herramienta ID_APROBACION
+omniforge --solo "/CopiarArchivo entrada.txt copia.txt"
+```
+
+**Para varias peticiones relacionadas**, abre una conversación:
+
+```powershell
+omniforge --solo
+```
+
+Escribe tus peticiones en `Tarea >`. El primer mensaje te muestra un ID de sesión y puedes escribir `exit` al terminar. Otro día, desde Alfa, puedes buscarla y retomarla:
+
+```powershell
+omniforge --buscar-sesiones "copia"
+omniforge --reanudar-sesion ID_SESION
+```
+
+Si quieres usar el **planificador**, omite `--solo`. Si quieres que un trabajo quede **en cola con plazo y cancelación**, usa `omniforge --encolar "Tu tarea" --plazo 180` y después `omniforge --trabajar-cola`.
+
+13. RECOMENDACIONES
+-------------------
 
 - Escribe objetivos claros y, cuando proceda, pide una comprobación observable
   del resultado. Por ejemplo, verificar que un vídeo está reproduciéndose.
 - Usa --solo para tareas directas y para aislar problemas durante las pruebas.
 - Usa el modo normal cuando quieras que el planificador coordine agentes.
-- No ejecutes tareas destructivas ni entregues credenciales al agente.
-  La protección avanzada y las aprobaciones del roadmap siguen pendientes.
-- La búsqueda y reproducción en YouTube se han comprobado manualmente en
-  modo --solo. Aún hay que confirmar la misma prueba manual en modo normal
-  y distinguir correctamente posibles resultados patrocinados.
+- Revisa la herramienta, la ruta y los argumentos antes de conceder una
+  aprobación. Usa datos de ensayo para practicar.
 - Si aparece un error de contexto, comprueba la configuración num_ctx.
   Actualmente está ajustada a 8192, con reducción de observaciones para
   evitar saturar el modelo.

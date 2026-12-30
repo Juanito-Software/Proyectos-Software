@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 from typing import Callable
 
@@ -197,6 +198,44 @@ def _unquote(value):
     return value[1:-1] if value.startswith(('"','«')) else value
 
 
+_TXT_REQUEST = re.compile(
+    rf"(?:crea|crear|genera|generar)\s+"
+    rf"(?:(?:dentro de|en) la carpeta\s+(?P<folder>{_NAME})\s+"
+    rf"(?:en la ruta actual(?: del entorno de trabajo)?\s+)?)?"
+    rf"un\s+(?:txt|archivo (?:de texto|txt))\s+(?:llamado|denominado|de nombre|con el nombre)\s+"
+    rf"(?P<name>{_NAME})\s+(?:que diga|con el texto|con el contenido)\s+(?P<content>.+)",
+    re.I,
+)
+_TXT_SECOND_ACTION = re.compile(
+    r"\b(?:y luego|y despu[eé]s|y (?:crea|genera|guarda|escribe|copia|mueve|borra|elimina|abre|lee|ejecuta)\b)",
+    re.I,
+)
+
+
+def _txt_step(task):
+    match = _TXT_REQUEST.fullmatch(task.strip())
+    if not match:
+        return None
+    folder = match["folder"]
+    if folder and _unquote(folder).casefold() != Path.cwd().name.casefold():
+        return None
+    name = _unquote(match["name"])
+    if not re.fullmatch(r"[\w][\w .-]{0,119}", name):
+        return None
+    if not Path(name).suffix:
+        name += ".txt"
+    if Path(name).suffix.casefold() != ".txt":
+        return None
+
+    content = match["content"]
+    literal = re.fullmatch(r'(?:"([^"]*)"|«([^»]*)»|“([^”]*)”)[.!]?', content)
+    if literal:
+        content = next(value for value in literal.groups() if value is not None)
+    elif re.search(r'[;,"«»“”]', content) or _TXT_SECOND_ACTION.search(content):
+        return None
+    return {"tool": "file.create.content", "args": {"name": name, "content": content}}
+
+
 def _data_clause(text):
     # References have explicit syntax; quoted literals are never interpreted.
     # Only the named content field of an earlier registered producer is allowed.
@@ -253,6 +292,8 @@ def compile_request(task):
     from core import advanced_workflow
     if re.match(advanced_workflow.PREFIX, task, re.I):
         return advanced_workflow.compile_request(task)
+    if (step := _txt_step(task)) is not None:
+        return advanced_workflow.compile_steps([step])
     parts = _clauses(task)
     if not parts:
         return None

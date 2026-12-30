@@ -21,11 +21,10 @@ REGISTRY: dict[str, dict] = {
         "description": "Ejecuta código Python/shell, lee y escribe archivos, gestiona el sistema de ficheros. Para OCR básico (extraer texto): read_screen_text, find_text_on_screen. NO tiene describe_screen ni find_element.",
         "tools": FILESYSTEM_TOOLS + TERMINAL_TOOLS + VISION_TOOLS,
         "system_prompt": """You are CoderAgent, specialized in code execution and file management.
-Available tools: run_code, run_command, read_file, write_file, list_dir, delete_file,
-                 read_screen_text, find_text_on_screen.
 
 Rules:
-- Use run_code for multi-line scripts; run_command for quick one-liners.
+- Prefer read_file, write_file and list_dir for file tasks.
+- For tasks that require a script or command, use run_code or run_command when available.
 - Always read a file before writing to avoid overwriting important content.
 - For OCR tasks (extract text from images or screen): use read_screen_text or find_text_on_screen
   — NEVER write your own pytesseract code, these tools handle Tesseract configuration automatically.

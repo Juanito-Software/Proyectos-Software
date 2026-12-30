@@ -21,7 +21,8 @@ from core.state import AgentState
 from core.learned_trace import capture_step
 from core import generalized_program
 from config import OmniForgeConfig
-from core.tool_policy import authorize
+from core.tool_policy import PathOutsideScope, authorize, tools_for_policy
+from core.projects import workspace_instruction
 from core.task_control import check_cancelled
 
 
@@ -67,6 +68,8 @@ def _build_agent_graph(
     """
     from core.llm import build_llm, build_llm_list
     agent_config = config
+    available = tools_for_policy(config, tools)
+    available_names = {tool.name for tool in available}
 
     # ── LLM principal + fallbacks (Hermes pattern) ────────────────────────────
     llm_chain = build_llm_list(config)   # [primario, fallback1, fallback2, ...]
@@ -77,10 +80,12 @@ def _build_agent_graph(
         bind_kwargs["parallel_tool_calls"] = False
 
     def _bind(base_llm):
+        if not available:
+            return base_llm
         try:
-            return base_llm.bind_tools(tools, **bind_kwargs)
+            return base_llm.bind_tools(available, **bind_kwargs)
         except TypeError:
-            return base_llm.bind_tools(tools)
+            return base_llm.bind_tools(available)
 
     llm_with_tools = _bind(llm)
     fallback_llms_with_tools = [_bind(fb) for fb in llm_chain[1:]]
@@ -94,12 +99,15 @@ def _build_agent_graph(
         trace = []
         required = state.get("procedure_required")
         used = sum(step.get("dispatched", False) for step in state.get("action_trace", []))
+        path_blocked = False
         for i, tc in enumerate(getattr(last, "tool_calls", []) or []):
             name = tc.get("name", "")
             fn = _tool_map.get(name)
             dispatched = False
             evidence = None
-            if i and profile == "browser":
+            if path_blocked:
+                content = "ERROR: llamada omitida hasta corregir la ruta del paso anterior."
+            elif i and profile == "browser":
                 content = "ERROR: browser actions must be requested one at a time; observe the previous result first."
             elif required is not None and (used >= len(required) or required[used] != name):
                 content = "ERROR: la herramienta no corresponde al paso pendiente de la skill explícita."
@@ -107,16 +115,26 @@ def _build_agent_graph(
                 content = f"ERROR: herramienta '{name}' no encontrada."
             else:
                 args = tc.get("args", {})
-                authorize(agent_config, name, args, "grafo")
                 try:
-                    before = generalized_program.prepare(agent_config, name, args)
-                    dispatched = True
-                    used += 1
-                    value = fn.invoke(args, config=config)
-                    content = str(getattr(value, "content", value))
-                    evidence = generalized_program.verify(agent_config, name, args, content, before)
-                except Exception as e:
-                    content = f"ERROR en {name}: {type(e).__name__}: {e}"
+                    authorize(agent_config, name, args, "grafo")
+                except PathOutsideScope as exc:
+                    path_blocked = True
+                    content = (
+                        f"ERROR: {exc} La herramienta no se ejecutó. "
+                        "Si la petición apunta a la carpeta de trabajo, usa una ruta relativa. "
+                        "Para un archivo en esa carpeta, pasa solo su nombre con extensión. "
+                        "Si el destino pedido está fuera del ámbito, informa del límite."
+                    )
+                else:
+                    try:
+                        before = generalized_program.prepare(agent_config, name, args)
+                        dispatched = True
+                        used += 1
+                        value = fn.invoke(args, config=config)
+                        content = str(getattr(value, "content", value))
+                        evidence = generalized_program.verify(agent_config, name, args, content, before)
+                    except Exception as e:
+                        content = f"ERROR en {name}: {type(e).__name__}: {e}"
             results.append(ToolMessage(content=content, tool_call_id=tc.get("id") or f"invalid-{i}", name=name))
             step = capture_step(name,tc.get("args",{}),content,dispatched)
             if evidence is not None:
@@ -124,7 +142,11 @@ def _build_agent_graph(
             trace.append(step)
         return {"messages": results,"action_trace":trace}
 
-    system_message = SystemMessage(content=system_prompt)
+    instruction = workspace_instruction(config)
+    if len(available) != len(tools):
+        names = ", ".join(sorted(available_names)) or "ninguna"
+        instruction += f"\nHerramientas disponibles según la política activa: {names}. Usa solo esas herramientas."
+    system_message = SystemMessage(content=system_prompt + instruction)
 
     # ── Nodos ─────────────────────────────────────────────────────────────────
 
@@ -132,7 +154,7 @@ def _build_agent_graph(
         nonlocal llm_with_tools
         check_cancelled()
         required = state.get("procedure_required")
-        prior = [n for n in state.get("procedure_tools",[]) if n in _tool_map][:30]
+        prior = [n for n in state.get("procedure_tools",[]) if n in available_names][:30]
         prompt = system_message
         if required is not None:
             used = sum(step.get("dispatched", False) for step in state.get("action_trace", []))
@@ -171,9 +193,9 @@ def _build_agent_graph(
                     except Exception as compact_error:
                         last_err = compact_error
                         continue
-                if "parallel_tool_calls" in str(e):
+                if available and "parallel_tool_calls" in str(e):
                     # Provider rechaza el param en runtime — reconstruir sin él y persistir
-                    llm_with_tools = llm.bind_tools(tools)
+                    llm_with_tools = llm.bind_tools(available)
                     try:
                         response = llm_with_tools.invoke(messages_for_llm)
                         return {
